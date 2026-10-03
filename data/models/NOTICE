@@ -1,0 +1,18 @@
+AutoXPS Co 2p, Cu 2p and Fe 2p model checkpoints
+
+The best.pt checkpoints and accompanying best.json files are training outputs
+created in the AutoXPS project, rather than pretrained weights copied from an
+upstream project. They are distributed under the project's Apache-2.0 license.
+
+The associated reference spectra come from surfaceanalytics/xpsdeeplearning;
+see data/references*/NOTICE and LICENSE-NOTICES.md for their separate attribution.
+The ten local reference spectra were compared byte for byte with upstream commit
+316df462330f7d858032ea68e7254d0097288a83 during the 2026-10-03 publication review.
+
+The historical checkpoint metadata records phase names, validation error,
+best epoch, and training/validation counts. It does not bind a complete training
+dataset hash, source revision, environment, and random seed. These checkpoints
+therefore do not constitute a fully reproducible training release. Do not infer
+independent composition accuracy or calibrated uncertainty from the saved
+validation metric. Retraining and external scientific validation remain separate
+tasks. The large local training HDF5 files are not included in the public repo.

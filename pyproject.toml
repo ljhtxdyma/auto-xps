@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autoxps"
+version = "0.1.0"
+description = "XPS 数据自动处理分析平台（CNN 相定量 + lmfit 精修 + 教材金律归属）"
+authors = [{ name = "刘嘉辉" }, { name = "胡云" }]
+maintainers = [{ name = "苏州国家实验室-分析测试与仪器平台" }]
+requires-python = ">=3.11"
+dependencies = [
+  "numpy", "scipy", "pandas", "openpyxl", "h5py", "lmfit",
+  "torch", "PySide6", "pyqtgraph", "matplotlib", "xlsxwriter",
+  "olefile", "six",
+]
+
+[tool.setuptools]
+package-dir = {"" = "src", "autoxps_vamas" = "autoxps_vamas", "autoxps.data" = "data"}
+include-package-data = false
+license-files = ["LICENSE", "LICENSE-NOTICES.md", "autoxps_vamas/NOTICE",
+                 "src/autoxps/core/importers/kratos_dset_NOTICE.txt",
+                 "src/autoxps/core/importers/kratos_dset_LGPL-2.1.txt"]
+packages = ["autoxps", "autoxps.core", "autoxps.core.importers", "autoxps.knowledge",
+            "autoxps.sim", "autoxps.ml", "autoxps.fit", "autoxps.report", "autoxps.gui",
+            "autoxps.identify", "autoxps.sim.backends", "autoxps.data", "autoxps_vamas"]
+
+[tool.setuptools.package-data]
+"autoxps.data" = ["references/*", "references-cu2p/*", "references-fe2p/*",
+                  "models/*/best.json", "models/*/best.pt", "knowledge/*", "assets/*"]
+"autoxps_vamas" = ["NOTICE"]

@@ -1,0 +1,11 @@
+{
+  "phases": [
+    "Cu metal",
+    "Cu2O",
+    "CuO"
+  ],
+  "best_val_mae": 0.27697208065456813,
+  "best_epoch": 31,
+  "n_train": 36000,
+  "n_val": 4500
+}

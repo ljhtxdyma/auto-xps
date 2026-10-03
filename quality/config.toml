@@ -1,0 +1,13 @@
+# 质量门配置 —— 所有阈值集中在这里。
+# 规则：Agent 不得在没有人类明确批准的情况下放宽任何阈值。
+
+[paths]
+src_dirs = ["src"]              # 生产代码所在目录
+test_dirs = ["tests"]           # pytest 收集测试的目录
+exclude_parts = ["tests", "__pycache__", "mutants", "render_work", "_temp"]  # 路径中含有这些片段的文件跳过分析
+
+[thresholds]
+min_coverage = 0.85   # 总体行覆盖率下限（0~1）
+max_cc = 8            # 单个函数圈复杂度硬上限
+max_crap = 8.0        # 单个函数 CRAP 上限：cc^2*(1-cov)^3 + cc
+                      # 参照：Bob 大叔对人类用 4，对 Agent 放宽到 6~8

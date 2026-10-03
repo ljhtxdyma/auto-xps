@@ -1,0 +1,8 @@
+本目录内 vamas.py / vamas_parser.py 改编自 surfaceanalytics/xpsdeeplearning
+（Apache License 2.0）src/xpsdeeplearning/simulation/base_model/converters/。
+改动：import 路径适配本包，以及本项目解析器维护修复（包括 MAP 注释块处理、
+逐文件重置解析状态、保留原始能量步长精度而不强制舍入到 0.01 eV、
+保留轴与所有强度列的原始对应顺序并以 float64 读取强度、完整读取无末尾换行的文件，
+验证支持的格式与轴模式、变量数和强度完整性及合法文件结尾）。
+此目录不是逐字未改动的上游副本；后续修改与回归见源文件、测试和 docs/notes/maintenance-20260926.md。
+原作者：xpsdeeplearning authors (MPI CEC)。许可全文见仓库根 LICENSE；来源与数据范围见 LICENSE-NOTICES.md。

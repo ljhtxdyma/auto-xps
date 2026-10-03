@@ -1,0 +1,213 @@
+"""完整现场恢复、追加导入和样本校准的用户流程回归。"""
+import json
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+
+from autoxps.core.context import sample_key
+from autoxps.fit.refine import RefineResult
+from autoxps.gui.main_window import MainWindow
+from autoxps.gui.workspace import restore_workspace, snapshot_state
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    for name in ("sample-A", "sample-B", "unanalysed"):
+        folder = tmp_path / name
+        folder.mkdir()
+        np.savetxt(folder / "Co2p.csv", [[770, 10], [771, 40], [772, 20]], delimiter=",")
+        win.load_file(folder / "Co2p.csv")
+    for index in (0, 1):
+        win._tabs.setCurrentIndex(index)
+        region = win._current_region
+        fractions = np.array([.2, .8]) if index == 0 else np.array([.7, .3])
+        fitted = RefineResult(["Co metal", "CoO"], fractions, .2, .1, .99,
+                             region.counts/40, region.be.copy(),
+                             [("Co metal", np.zeros(3)), ("CoO", region.counts/40)], 40.)
+        win._on_analysis_done({"phases": fitted.phases, "fractions": fractions,
+                               "std": np.array([.03, .04]), "refined": fitted if index == 0 else None})
+        win._manual_shift = [-1.2, 2.3][index]
+    yield win
+    win.close()
+    app.processEvents()
+
+
+def test_snapshot_restores_without_sources_and_does_not_append(workspace, tmp_path, monkeypatch):
+    win = workspace
+    win._toggle_view("raw", False)
+    win._toggle_view("normalize", True)
+    win.canvas._plot.setRange(xRange=[770, 775], yRange=[-.3, 1.2], padding=0)
+    before = snapshot_state(win)
+    path = tmp_path / "完整现场.axp.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(path), ""))
+    win._on_save_session()
+    assert path.exists(), win.statusBar().currentMessage()
+    for source in win._session_sources:
+        from pathlib import Path
+        Path(source).unlink()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
+    original_ids = [id(region) for region in win._regions]
+    win._on_open_session()
+    assert len(win._regions) == 3 and len(win._analyses) == 2
+    assert [id(region) for region in win._regions] != original_ids
+    assert win._tabs.currentIndex() == 1
+    assert win._manual_shift == 2.3
+    assert not win.canvas._raw_item.isVisible()
+    np.testing.assert_allclose(win.canvas._plot.viewRange(), before["view_range"])
+    assert win._view_flags == before["view_flags"]
+    assert win._vbar.actions()[0].isChecked() is False
+    win._tabs.setCurrentIndex(0)
+    assert win._manual_shift == -1.2
+    assert win._last_analysis["refined"].normalization_peak == 40.
+    win._tabs.setCurrentIndex(2)
+    assert win._last_analysis is None and win.current_table().rowCount() == 0
+    win._on_open_session()
+    assert len(win._regions) == 3 and len(win._region_tables) == 3
+
+
+def test_snapshot_restores_overlay_identification_and_log(workspace, tmp_path):
+    from autoxps.core.session import read_workspace, save_workspace
+    from autoxps.gui.workspace import _restore_identification
+
+    win = workspace
+    _restore_identification(win, [["A · Co2p", "Co", "780", "CoO", "0.4", "可信"]])
+    win.canvas.show_overlay(win._regions[:2])
+    win._render_current()
+    win._tabs.setCurrentIndex(win._tabs.count()-1)  # log选中时图仍为当前区域的叠加
+    state = snapshot_state(win)
+    file = save_workspace(tmp_path / "state.json", win._regions, win._analyses, [], state)
+    restore_workspace(win, read_workspace(file))
+    assert win._tabs.tabText(win._tabs.currentIndex()) == "日志"
+    assert win._identify_rows()[0][0] == "A · Co2p"
+    assert len(win.canvas._overlay_items) == 2
+    for index, item in enumerate(win.canvas._overlay_items):
+        np.testing.assert_allclose(item.xData, win._regions[index].be + [-1.2, 2.3][index])
+    assert win._current_region is win._regions[1]
+
+
+@pytest.mark.parametrize("bad", ["missing", "malformed", "unknown_version"])
+def test_failed_restore_preserves_complete_workspace(workspace, tmp_path, monkeypatch, bad):
+    win = workspace
+    target = tmp_path / "bad.json"
+    if bad != "missing":
+        target.write_text("{broken" if bad == "malformed" else json.dumps({"format":"autoxps-session", "version":999}), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(target), ""))
+    region, result = win._current_region, win._last_analysis
+    win._on_open_session()
+    assert win._current_region is region and win._last_analysis is result
+    assert len(win._regions) == 3 and len(win._analyses) == 2
+    assert win._manual_shift == 2.3
+
+
+def test_failed_import_does_not_register_source_or_drop_results(workspace, tmp_path):
+    win = workspace
+    sources = list(win._session_sources)
+    win.load_file(tmp_path / "unreadable.vms")
+    assert win._session_sources == sources and len(win._analyses) == 2
+
+
+def test_calibration_rejects_nan_and_blank_restores_auto(workspace, monkeypatch):
+    win = workspace
+    for value in ("nan", "inf", "-inf"):
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: (value, True))
+        win._on_charge_shift_clicked()
+        assert win._manual_shift == 2.3
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("", True))
+    win._on_charge_shift_clicked()
+    assert sample_key(win._current_region) not in win._calibrations
+    assert win._shift_for(win._current_region) == 0.
+
+
+def test_legacy_missing_and_unreadable_sources_are_counted(workspace, tmp_path, monkeypatch):
+    from autoxps.core.session import save_session
+
+    win = workspace
+    broken = tmp_path / "broken.csv"
+    broken.write_text("not a spectrum", encoding="utf-8")
+    target = save_session(tmp_path / "legacy.json", [str(broken), str(tmp_path / "missing.csv")])
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(target), ""))
+    win._on_open_session()
+    assert len(win._regions) == 3 and "原工作现场已保留" in win.statusBar().currentMessage()
+
+
+def test_save_error_and_empty_import_leave_state_intact(workspace, tmp_path, monkeypatch):
+    from autoxps.core import session
+    from autoxps.gui import main_window
+
+    win = workspace
+    def fail(*args, **kwargs):
+        raise OSError("磁盘不可写")
+    monkeypatch.setattr(session, "save_workspace", fail)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "save.json"), ""))
+    win._on_save_session()
+    assert "保存失败" in win.statusBar().currentMessage()
+    monkeypatch.setattr(main_window, "sniff_and_import", lambda path: [])
+    win.load_file(tmp_path / "empty.csv")
+    assert len(win._regions) == 3 and "有效光谱" in win.statusBar().currentMessage()
+
+
+def test_empty_identify_tab_and_invalid_direct_calibration(workspace):
+    from autoxps.core.session import normalize_state
+
+    win = workspace
+    state = normalize_state({"current_tab": "identify", "current_region": 1}, win._regions)
+    data = {"regions": list(win._regions), "analyses": dict(win._analyses), "sources": [], "state": state}
+    restore_workspace(win, data)
+    assert win._tabs.tabText(win._tabs.currentIndex()) == "元素归属"
+    assert win._identify.rowCount() == 0
+    with pytest.raises(ValueError, match="有限"):
+        win._manual_shift = float("nan")
+    win._current_region = None
+    win._manual_shift = 0.4
+    assert win._manual_shift == 0.0
+
+
+def test_bad_display_metadata_is_rejected_before_clearing(workspace, tmp_path, monkeypatch):
+    from autoxps.core.model import XPSRegion
+    from autoxps.core.session import normalize_state
+    from autoxps.core import session
+
+    win = workspace
+    bad = XPSRegion("new", [770, 771], [1, 2],
+                    {"source_path": "E:/sample/Fe2p.vgd", "import_source": 123, "sample_id": "new-id"})
+    payload = {"legacy": False, "regions": [bad], "analyses": {}, "sources": [],
+               "state": normalize_state({}, [bad])}
+    previous = list(win._regions)
+    monkeypatch.setattr(session, "read_workspace", lambda path: payload)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(tmp_path / "bad.json"), ""))
+    win._on_open_session()
+    assert all(a is b for a, b in zip(previous, win._regions))
+    assert len(win._regions) == 3 and len(win._analyses) == 2
+    assert "提示" in win.statusBar().currentMessage()
+
+
+def test_accepting_manual_zero_keeps_override(workspace, monkeypatch):
+    win = workspace
+    win._manual_shift = 0.0
+    def accept_default(*args, **kwargs):
+        assert kwargs["text"] == "0.0"
+        return kwargs["text"], True
+    monkeypatch.setattr(QInputDialog, "getText", accept_default)
+    win._on_charge_shift_clicked()
+    assert win._calibrations[sample_key(win._current_region)] == 0.0
+    win._current_region = None
+    assert win._calibration_text() == ""
+
+
+def test_overlay_never_adds_unselected_current_analysis(workspace, monkeypatch):
+    win = workspace
+    win._tabs.setCurrentIndex(0)
+    result = win._last_analysis
+    monkeypatch.setattr(win, "_pick_regions", lambda: [win._regions[1]])
+    win._on_overlay_clicked()
+    win._toggle_view("components", False)
+    win._toggle_view("components", True)
+    win._toggle_view("model", False)
+    win._toggle_view("model", True)
+    win._on_analysis_done(result)  # 后台结果到达也不向叠加模式注入当前谱的模型
+    assert not win.canvas._analysis_items
+    assert len(win.canvas._overlay_items) == 1
+    assert win.canvas._summary_label.isHidden()

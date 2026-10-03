@@ -1,0 +1,12 @@
+{
+  "phases": [
+    "Fe metal",
+    "Fe2O3",
+    "Fe3O4",
+    "FeO"
+  ],
+  "best_val_mae": 0.33046725092993845,
+  "best_epoch": 23,
+  "n_train": 36000,
+  "n_val": 4500
+}

@@ -1,0 +1,84 @@
+# 开发与长期维护
+
+主要开发目标为 Windows x64、Python 3.12、PySide6。`pyproject.toml` 声明 Python >=3.11，不代表每个 Python、操作系统或 GPU 组合都已验证。修改源码应在仓库中进行，不在 `.venv` 或冻结的 `dist` 内修改产品实现。
+
+## 环境与启动
+
+先安装 Python 3.12 和 Git，然后执行：
+
+```powershell
+git clone https://github.com/ljhtxdyma/auto-xps.git
+cd auto-xps
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install "torch==2.13.0+cpu" --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install -e . -c requirements/windows-py312.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -c requirements/windows-py312.txt
+git config core.hooksPath .githooks
+.\.venv\Scripts\python.exe -m autoxps
+```
+
+CPU PyTorch 适合起步；需要 GPU 时按 PyTorch 官方安装说明选择与驱动匹配的版本，并记录来源。`requirements/windows-py312.txt` 是此前本机环境版本快照，可用于约束复现实验；它不是跨平台兼容保证，也不是带下载哈希的依赖锁文件。升级依赖后重新验证，不直接将旧日志视为新环境证据。
+
+公开源码包含参考谱和三个本项目训练的模型，足以进行相应 Co/Cu/Fe 的 CNN 与精修。品牌资产不公开，GUI 使用内置开场画面兜底。`data/knowledge/` 未分发，化学态归属入口暂未按资源可用性禁用；点击会报告缺少知识库。不要把私有教材拷入 Git 历史以消除该错误。
+
+## 日常 Git 流程
+
+```powershell
+git switch main
+git pull --ff-only origin main
+git switch -c fix/describe-the-change
+# 修改后只添加本次需要的明确路径
+git add src/autoxps/example.py tests/test_example.py
+git diff --cached
+git commit -m "fix: describe the corrected behavior"
+.\.venv\Scripts\python.exe scripts/check_publication.py
+git push -u origin HEAD
+```
+
+示例中的文件名需替换为实际文件。推送后向 `main` 提交 PR，说明问题、最终行为、验证与未覆盖范围。提交前先看 `git status`；不要还原同事或用户的已有改动。详见[贡献指南](CONTRIBUTING.md)。
+
+`publication.toml` 是公开范围的显式白名单，`.gitignore` 仅帮助避免误添加。`scripts/check_publication.py` 检查目标提交及全部可达历史中的路径、体积、常见秘密标记和禁止分发内容指纹；`.githooks/pre-push` 在启用后调用它，优先使用仓库 `.venv`。它不能代替人工内容和数据权属审阅。禁止推送本地 `local/pre-publication-*` 分支、`--all`、`--mirror` 或强推；若文件曾进入提交，仅在最新提交删除它不会清除可达历史。
+
+## 两种验证范围
+
+公开源码测试：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q "@quality/public-tests.txt"
+```
+
+`quality/public-tests.txt` 明确列出不依赖私有知识库、品牌或既有实验夹具的测试文件；CI 检查名为 `public-source-tests`。它检验公共源码合同，不能宣称覆盖全部导入版本或通过完整工程门。增加测试文件时，先验证其在干净公开克隆中可运行，再调整白名单；不得把删除失败测试当作修复。
+
+维护者完整本机验证：
+
+```powershell
+.\quality\check.cmd
+```
+
+完整门需要本机维护的知识库、品牌及实验夹具，保留覆盖率 ≥85%、圈复杂度 ≤8、CRAP ≤8 的原有要求。公开克隆不能直接取得这些资源，运行全门可能失败；不能跳过失败后称完整通过。完整维护改动先做有意义的定向回归，再运行全门；科学模型或导入合同变化时，还应执行相应科学/厂商数据验收。所有记录保存命令、环境、输入及源码指纹、退出码。详见[验证说明](docs/public/validation.md)。
+
+测试为各用例使用隔离 INI 并恢复全局异常钩子。手动 GUI 探针应将 `AUTOXPS_SETTINGS_FILE` 设为 `build` 下的绝对路径；不要清空真实用户设置来制造测试初态。可选变异测试必须在隔离副本运行，收集错误、空套件或超时不算成功检出变异。
+
+## 目录与数据边界
+
+| 目录 | 职责与维护要求 |
+|---|---|
+| `src/autoxps/` | 产品实现；数据、科学计算、界面分层 |
+| `tests/` | 回归测试；公共 CI 使用显式白名单 |
+| `scripts/` | 开发、验收、打包和发布检查工具；输出写入 `build/` |
+| `quality/` | 确定性完整质量门和公开测试清单；阈值不得放宽 |
+| `autoxps_vamas/` | 内嵌上游解析器；保留 NOTICE 和修改说明 |
+| `data/references*/` | 有来源的参考谱；相顺序、轴与强度约定不可随意改变 |
+| `data/models/` | 本项目模型及元数据；权重与参考库/标签合同一起验证 |
+| `docs/public/` | 可公开的格式、研究和验证范围说明 |
+
+本机的 `data/knowledge/`、`data/assets/`、`data/datasets/`、`tests/data/`、`build/`、`dist/` 以及 `docs/notes/`、`docs/archive/`、`docs/audits/`、`docs/research/` 属于不上传的资源或维护资料。它们可以包含唯一的原始数据或恢复副本；“不上传”不等于允许删除。公开资料来源见[第三方声明](LICENSE-NOTICES.md)。
+
+## 科学验收与冻结发行
+
+`scripts/full_walkthrough.py` 与 `scripts/validate_ex506.py` 是完整维护环境中的科学检查入口，依赖未公开的输入。分别保留各自退出码，不把同源参考自检、人工比较或工程通过解释为独立准确率认证。历史结果及局限见[验证说明](docs/public/validation.md)。
+
+现有 `scripts/build_release.py`、`AutoXPS.spec` 与 `scripts/finalize_dist.py` 面向本机完整资源包，要求知识库、品牌等资源。**公开源码尚未提供独立的无私有资源冻结发行流程。** 此处不提供会在干净克隆中失败的便携包构建承诺；可先按前文从 Python 启动。
+
+维护本机发行时，必须使用全新候选和工作目录，核验许可证与资源、真实模型、导入数组，以及 ZIP 解压到新位置后的运行行为，再备份旧版本并替换。不可直接在正式目录改 DLL，不可公开上传包含教材、实验文件或品牌资产的本机 ZIP。新增公开发行流程需要单独的资源清单、许可复核和干净克隆验证。

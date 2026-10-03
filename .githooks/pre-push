@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install with: git config core.hooksPath .githooks
+# Git invokes this from the worktree; audit every non-deletion source commit.
+set -eu
+repo_root=$(git rev-parse --show-toplevel) || exit 1
+cd "$repo_root" || exit 1
+if [ -x "$repo_root/.venv/Scripts/python.exe" ]; then
+    exec "$repo_root/.venv/Scripts/python.exe" scripts/check_publication.py --pre-push
+elif [ -x "$repo_root/.venv/bin/python" ]; then
+    exec "$repo_root/.venv/bin/python" scripts/check_publication.py --pre-push
+elif command -v python3 >/dev/null 2>&1; then
+    exec python3 scripts/check_publication.py --pre-push
+else
+    exec python scripts/check_publication.py --pre-push
+fi

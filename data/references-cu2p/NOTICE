@@ -1,0 +1,6 @@
+Cu 2p 三个参考谱来自 surfaceanalytics/xpsdeeplearning：
+https://github.com/surfaceanalytics/xpsdeeplearning/tree/main/src/xpsdeeplearning/data/references
+上游仓库采用 Apache-2.0；许可全文见 AutoXPS 根 LICENSE。
+2026-09-26 本目录三个 TXT 与本机上游快照同名文件 SHA256 完全一致。
+文献：Pielsticker et al., Analytica Chimica Acta 1271 (2023), 341433。
+此来源记录不证明参考数据与评估样品相互独立，也不构成定量准确性认证。

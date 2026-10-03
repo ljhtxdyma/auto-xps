@@ -1,0 +1,11 @@
+{
+  "phases": [
+    "Co metal",
+    "Co3O4",
+    "CoO"
+  ],
+  "best_val_mae": 0.24672754573822023,
+  "best_epoch": 34,
+  "n_train": 40000,
+  "n_val": 5000
+}

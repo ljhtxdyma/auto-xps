@@ -1,0 +1,223 @@
+"""教材知识库解析器测试（真实 135 表文件）。"""
+from pathlib import Path
+
+import pytest
+
+from autoxps.knowledge.textbook import DEFAULT_KB, TextbookKB, parse_textbook
+
+KB_PATH = Path(__file__).parents[1] / "data" / "knowledge" / "元素XPS知识库.md"
+
+
+@pytest.fixture(scope="module")
+def kb():
+    assert KB_PATH.exists() or DEFAULT_KB.exists()
+    return TextbookKB.load(KB_PATH if KB_PATH.exists() else DEFAULT_KB)
+
+
+def test_parses_all_elements(kb):
+    assert len(kb.elements) == 67  # 验证报告：67 个元素
+    for sym in ("Li", "Cu", "Zn", "P", "U", "Fe", "C"):
+        assert sym in kb.elements
+
+
+def test_cu_table_spot_values(kb):
+    cu = kb.elements["Cu"]
+    assert cu.z == 29
+    assert "Pr3d" in cu.overlapping
+    assert cu.notes  # 分峰方法/注意事项文本
+    states = {s.name: s for s in cu.tables["Cu2p"]}
+    cu0 = states["Cu(0)"]
+    assert cu0.be == pytest.approx(932.63)
+    assert cu0.be_sigma == pytest.approx(0.21)
+    assert cu0.auger_ke == pytest.approx(918.60)
+    assert cu0.auger_param == pytest.approx(1851.24)
+    assert cu0.param_sigma == pytest.approx(0.16)
+    cu2o = states["Cu2O"]
+    assert cu2o.be == pytest.approx(932.43)
+    assert cu2o.auger_param == pytest.approx(1849.17)
+    assert cu2o.param_sigma == pytest.approx(0.32)
+
+
+def test_li_cross_checks(kb):
+    li = kb.elements["Li"]
+    states = {s.name: s for s in li.tables["Li1s"]}
+    assert states["Li"].be == pytest.approx(52.5)
+    li2o = states["Li_2O"]
+    assert li2o.be == pytest.approx(55.6)
+    o_check = next(c for c in li2o.cross_checks if c.region == "O1s")
+    assert o_check.be == pytest.approx(528.5)
+    assert o_check.sigma == pytest.approx(0.5)
+
+
+def test_u_valence_column(kb):
+    u = kb.elements["U"]
+    states = {s.name: s for s in u.tables.get("U4f", [])}
+    uo2 = states["UO2"]
+    assert uo2.valence == "IV"
+    assert uo2.be == pytest.approx(380.0)
+
+
+def test_zn_auger_columns_and_range(kb):
+    zn = kb.elements["Zn"]
+    states = {s.name: s for s in zn.tables["Zn2p"]}
+    zno = states["ZnO"]
+    assert zno.be == pytest.approx(1021.00)
+    assert zno.be_sigma == pytest.approx(0.04)
+    assert zno.auger_ke == pytest.approx(988.5)
+    assert zno.auger_param == pytest.approx(2010.4)
+    beryl = states["锌铍氧化物(Zinc Beryllium Oxide)"]
+    assert beryl.auger_param == pytest.approx(2010.05, abs=0.01)  # 2010.0~2010.1
+    assert beryl.param_sigma == pytest.approx(0.05)
+
+
+def test_p_has_two_orbital_tables(kb):
+    p = kb.elements["P"]
+    assert set(p.tables) == {"P2p", "P2s"}
+    p2p = {s.name: s for s in p.tables["P2p"]}
+    assert p2p["P"].be == pytest.approx(130.2)
+    # 交叉峰注释行（范围型 a~b）
+    po = p2p["PO(C6H5)3"]
+    assert any(c.region == "O1s" for c in po.cross_checks)
+    li_state = p2p["Li3PO4膜层"]
+    assert li_state.be == pytest.approx(133.275, abs=0.001)  # 133.20~133.35
+    assert li_state.be_sigma == pytest.approx(0.075, abs=0.001)
+    assert any(c.region.startswith("Li1s") for c in li_state.cross_checks)
+
+
+def test_find_by_region(kb):
+    assert kb.find_by_region("Cu2p").symbol == "Cu"
+    assert kb.find_by_region("P4·Cu2p").symbol == "Cu"
+    assert kb.find_by_region("O1s").symbol == "O"
+    assert kb.find_by_region("ZnLM2").symbol == "Zn"
+    assert kb.find_by_region("XPS Survey") is None
+    assert kb.find_by_region("日志") is None
+
+
+def test_parse_basic_table_bad_atomic_number():
+    """原子序数非数值时安全跳过，z 保持 None。"""
+    from autoxps.knowledge.textbook import ElementKB, _parse_basic_table
+
+    element = ElementKB(symbol="Xx", name_zh="试")
+    rows = [
+        ["原子序数", "N/A"],
+        ["元素谱峰", "Xx1s"],
+        ["重合谱峰", ""],
+        ["其他注意事项", "测试"],
+    ]
+    _parse_basic_table(rows, element)
+    assert element.z is None
+    assert element.main_peaks == "Xx1s"
+    assert element.notes["其他注意事项"] == "测试"
+
+
+def test_column_role_and_table_parsing_kill_batch():
+    """列名分派与状态表解析杀灭批：sigma 列、缺列回退、短行补空、@ 行语义。"""
+    from autoxps.knowledge.textbook import (
+        ElementKB,
+        _column_role,
+        _parse_state_table,
+    )
+
+    assert _column_role("标准偏差/±eV") == "sigma?"
+    assert _column_role("±eV") == "sigma?"
+    assert _column_role("修正俄歇参数α'/eV") == "param"  # 参数判在俄歇之前
+    assert _column_role("Zn LMM动能/eV") == "auger"
+    assert _column_role("其他") == "extra"
+
+    header = ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV"]
+    el = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table(
+        [["CuO", "933.57", "0.39"], ["CuBr", "932.27"]], header, el, "Cu2p"
+    )
+    states = {s.name: s for s in el.tables["Cu2p"]}
+    assert states["CuO"].be_sigma == pytest.approx(0.39)
+    assert states["CuBr"].be_sigma is None  # 短行补空
+
+    # 无"化学态"表头 → 状态列回退第 0 列
+    el2 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table([["CuO", "933.57"]], ["Phase", "BE/eV"], el2, "Cu2p")
+    assert el2.tables["Cu2p"][0].name == "CuO"
+    # 无"结合能"表头 → BE 列回退第 1 列
+    el3 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table([["CuO", "933.57"]], ["化学态", "E"], el3, "Cu2p")
+    assert el3.tables["Cu2p"][0].be == pytest.approx(933.57)
+    # 带有效 BE 的 @ 行：按状态解析、不挂交叉峰
+    el4 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table(
+        [["Cu2O@O1s(528.5±0.5)eV", "932.43", "0.24"]], header, el4, "Cu2p"
+    )
+    s = el4.tables["Cu2p"][0]
+    assert s.be == pytest.approx(932.43)
+    assert s.cross_checks == []
+    # 多余列有表头但值为空 → 不入 extra
+    el5 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table(
+        [["CuO", "933.57", "0.39", ""]],
+        ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV", "备注"],
+        el5, "Cu2p",
+    )
+    assert el5.tables["Cu2p"][0].extra == {}
+
+
+def test_element_chinese_name(kb):
+    assert kb.elements["Cu"].name_zh == "铜"  # 符号/中文名不互换
+
+
+def test_cross_check_range_midpoint_exact(kb):
+    p2p = {s.name: s for s in kb.elements["P"].tables["P2p"]}
+    o = next(c for c in p2p["PO(C6H5)3"].cross_checks if c.region == "O1s")
+    assert o.be == pytest.approx(531.0, abs=0.01)  # 530.9~531.1 → 中点
+    assert o.sigma == pytest.approx(0.1, abs=0.01)
+
+
+def test_textbook_kill_batch_round3():
+    """杀灭批第三轮：多余列有值入 extra、三列键值行仍解析。"""
+    from autoxps.knowledge.textbook import ElementKB, _parse_basic_table, _parse_state_table
+
+    el = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_state_table(
+        [["CuO", "933.57", "0.39", "红色"]],
+        ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV", "备注"],
+        el, "Cu2p",
+    )
+    assert el.tables["Cu2p"][0].extra == {"备注": "红色"}
+
+    el2 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    _parse_basic_table([["其他注意事项", "内容", "多余列"]], el2)
+    assert el2.notes["其他注意事项"] == "内容"
+
+
+@pytest.mark.parametrize("text", ["", "前言\n普通正文", "## 无效章节标题\n### 基本信息\n| 元素谱峰 | Cu2p |", "## 铜 Cu\n### 空表\n普通正文"])
+def test_parser_ignores_empty_and_invalid_sections(tmp_path, text):
+    path = tmp_path / "book.md"
+    path.write_text(text, encoding="utf-8")
+    assert parse_textbook(path) == {}
+
+
+def test_parser_keeps_sections_separate_and_flushes_eof(tmp_path):
+    path = tmp_path / "book.md"
+    path.write_text(
+        "前言\n## 铜 Cu\n正文不会变成表格\n"
+        "### 基本信息\n| 元素谱峰 | Cu2p |\n| 原子序数 | 29 |\n"
+        "### 空表\n### Cu2p 化学态\n"
+        "| 化学态 | 结合能/eV |\n| --- | --- |\n| CuO | 933.57 |\n说明\n"
+        "## 无效标题\n### 基本信息\n| 元素谱峰 | Bad1s |\n"
+        "## 铁 Fe\n### 基本信息\n| 元素谱峰 | Fe2p |\n"
+        "### Fe2p 化学态\n| 化学态 | 结合能/eV |\n| FeO | 709.5 |",
+        encoding="utf-8",
+    )
+    elements = parse_textbook(path)
+    assert set(elements) == {"Cu", "Fe"}
+    assert elements["Cu"].z == 29
+    assert elements["Cu"].main_peaks == "Cu2p"
+    assert [(s.name, s.be) for s in elements["Cu"].states] == [("CuO", 933.57)]
+    assert elements["Fe"].main_peaks == "Fe2p"
+    assert [(s.name, s.be) for s in elements["Fe"].states] == [("FeO", 709.5)]
+
+
+def test_parser_retains_state_table_without_basic_info(tmp_path):
+    path = tmp_path / "book.md"
+    path.write_text("## 铜 Cu\n### Cu2p 化学态\n| 化学态 | 结合能/eV |\n| CuO | 933.57 |", encoding="utf-8")
+    copper = parse_textbook(path)["Cu"]
+    assert copper.main_peaks == ""
+    assert copper.tables["Cu2p"][0].name == "CuO"

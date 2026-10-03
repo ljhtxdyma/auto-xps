@@ -1,0 +1,24 @@
+Kratos DSET schema attribution
+=============================
+
+kratos_dset_schema.py adapts field IDs, data types, labels and the energy
+reference enumeration from import_KratosDSET.ipf by Matthias Richter and
+Yohko/importtool contributors.
+
+Repository: https://github.com/Yohko/importtool
+Commit: 5b2f66081666fbfcbecaee0d7c3de1dc8d9b208e
+Original path: Igor Procedures/import tool/import_KratosDSET.ipf
+Original SHA-256: 4c33725ac4ae250076cf105a7b3a811b7c1f7b06743dc6724594ee28028578ac
+
+The original source declares Lesser GNU Public License 2.1 (LGPL).
+The adapted schema remains LGPL-2.1; see kratos_dset_LGPL-2.1.txt.
+AutoXPS modifications dated 2026-09-27: convert the verified field subset and
+source enumeration into Python constants; restrict fields to the public sample.
+The adjacent decoder and region adapter were independently implemented from
+format evidence. No upstream Igor control flow is incorporated.
+
+The source schema is supplied with both wheel and frozen distributions.
+The public test sample comes from samples/KratosDSET.dset at the same commit.
+No separate data license was found; its fixture folder preserves the repository
+license and explicit provenance. Neither the schema nor sample is relicensed
+under AutoXPS's Apache-2.0 license.

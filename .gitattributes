@@ -1,0 +1,21 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=lf
+*.sh text eol=lf
+.githooks/* text eol=lf
+
+# Scientific arrays and their provenance are byte-sensitive.
+data/** -text
+tests/data/** -text
+*.png binary
+*.jpg binary
+*.ico binary
+*.pt binary
+*.npz binary
+*.xlsx binary
+*.vms -text
+*.VGD -text
+*.spe -text
+*.pro -text
+*.dset -text
