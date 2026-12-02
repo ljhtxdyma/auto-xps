@@ -100,6 +100,14 @@ def _suggest_export_name(region) -> str:
     return f"{safe}_报告.xlsx"
 
 
+def _rewritten_sources_note(rewritten, log_line) -> str:
+    """把保存后被改写的源文件逐条写入日志，返回状态栏附注（没有改写时为空串）。"""
+    for source, saved, current in rewritten:
+        log_line(f"[来源变化] {source}：保存时 SHA-256 {saved}，当前 {current}；"
+                 "会话内仍是保存时的数据，需要新数据请重新导入")
+    return f"；{len(rewritten)} 个源文件在保存后被改写（见日志）" if rewritten else ""
+
+
 def _icon(kind: str, color: str = "#1F7AE0") -> QIcon:
     """程序化绘制工具栏图标（无外部资源依赖）。
 
@@ -681,24 +689,37 @@ class MainWindow(QMainWindow):
             self, "打开会话", _last_open_dir() or "", "AutoXPS 会话 (*.axp.json)")
         if not path:
             return
+        loaded = self._restore_session(path)
+        if loaded is None:
+            return
+        data, note, rewritten = loaded
+        for line in data.get("import_details", []):
+            self._log_line(line)
+        note += _rewritten_sources_note(rewritten, self._log_line)
+        self._feedback(f"[会话] {note}")
+
+    def _restore_session(self, path: str) -> tuple[dict, str, list] | None:
+        """读取、校验并恢复会话文件；失败时已给出提示并返回 None。"""
+        from autoxps.core.provenance import changed_sources
         from autoxps.core.session import read_workspace
         from autoxps.gui.workspace import load_legacy, restore_workspace
 
         try:
             data = read_workspace(path)
-            note = "已恢复嵌入的光谱、结果和显示状态（无需原始文件）"
+            # 旧版会话重新读文件，不存在"保存后被改写"；完整会话内的数据仍是保存时的内容。
+            rewritten = [] if data["legacy"] else changed_sources(data["regions"])
             if data["legacy"]:
                 data, note = load_legacy(data["sources"])
+            else:
+                note = "已恢复嵌入的光谱、结果和显示状态（无需原始文件）"
             restore_workspace(self, data)
         except (ValueError, OSError) as exc:
             self._feedback(f"[提示] {exc}")
-            return
+            return None
         except Exception as exc:
             self._internal_error("提示", exc)
-            return
-        for line in data.get("import_details", []):
-            self._log_line(line)
-        self._feedback(f"[会话] {note}")
+            return None
+        return data, note, rewritten
 
     def _on_export_png(self) -> None:
         if self._current_region is None:

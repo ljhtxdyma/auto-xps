@@ -12,6 +12,7 @@
 | PHI SPE/PRO | core/importers/phi.py、phi_binary.py、phi_header.py | 已验证原生谱、多区域、循环和位置逐条保留；处理后未知维度拒绝，端点歧义显示提示 |
 | Kratos Vision DSET | core/importers/kratos_dset*.py | 已验证 major 2 普通谱容器；保留原计数及 TF 元数据，分组待确认；不代表所有岛津型号 |
 | 混合目录与导入诊断 | core/importers/reporting.py、gui/workspace.py | 逐文件导入；成功、失败、跳过和警告明示；旧会话恢复保留诊断与真实来源 |
+| 来源指纹 | core/provenance.py、core/importers/__init__.py、report/xlsx.py | 导入时记录原文件 SHA-256 与字节数；恢复会话时提示同路径文件已被改写；会话和 Excel 保留；不参与样本身份 |
 | 参考组分估计 | ml/、fit/ | Co2p/Cu2p/Fe2p；CNN 采样标准差与精修结果分列，不称原子/质量分数 |
 | 精修数值诊断 | core/fit_diagnostics.py、core/results.py | 实测窗口 RMSE、相邻残差相关、DW、实际参数边界；描述性信息，不作为化学通过判据；会话和 Excel 保留 |
 | 化学态候选 | identify/、knowledge/textbook.py | 需要未公开的私有知识库；公开源码中入口仍存在，点击会报缺文件。完整资源环境下缺测保留候选、充分反证可否决；规则评分不是概率 |

@@ -102,13 +102,15 @@ def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path,
     with closing(openpyxl.load_workbook(out)) as wb:
         ws = wb["诊断"]
         assert list(ws.values)[0] == ("区域", "实际拟合点数", "峰高归一残差 RMSE",
-                                       "残差 lag-1 相关", "Durbin–Watson", "完整分析说明", "数据源", "数据工作表")
+                                       "残差 lag-1 相关", "Durbin–Watson", "完整分析说明", "数据源",
+                                       "源文件 SHA-256", "源文件字节数", "数据工作表")
         values = list(ws.values)[1]
         assert values[:2] == (region.name, 4)  # 实际拟合点数，非原始五点。
         assert values[2:5] == pytest.approx((diagnostic.residual_rmse, diagnostic.residual_lag1,
                                            diagnostic.durbin_watson))
         assert values[5] == call(analysis_notes, result)
         assert "50%" in values[5] and "R² < 0.95" in values[5] and "Cu LMM" in values[5]
+        assert values[9] in wb.sheetnames and values[9] != "诊断"  # 数据工作表仍指向实际数据页。
         assert ws["A2"].data_type == "s"  # 诊断新增文本同样关闭公式解释。
         assert ws["A2"].hyperlink is None
 
@@ -161,7 +163,7 @@ def test_diagnostic_sheet_name_is_reserved_and_region_data_preserved(tmp_path, i
         assert wb["诊断~2"].cell(2, 1).value == region.be[0]
         assert wb["诊断~2"].cell(2, 2).value == region.counts[0]
         assert wb["诊断"].cell(2, 1).value == region.name
-        assert wb["诊断"].cell(2, 8).value == "诊断~2"
+        assert wb["诊断"].cell(2, 10).value == "诊断~2"
 
 
 def test_same_name_diagnostics_point_to_distinct_data_sheets(tmp_path):
@@ -175,9 +177,10 @@ def test_same_name_diagnostics_point_to_distinct_data_sheets(tmp_path):
         rows = list(wb["诊断"].values)[1:]
         assert rows[0][0] == rows[1][0] == "Co2p"
         assert rows[0][6] == rows[1][6] == first.meta["source_path"]
-        assert (rows[0][7], rows[1][7]) == ("Co2p", "Co2p~2")
+        assert (rows[0][7], rows[1][7]) == ("未记录", "未记录")  # 未导入的谱没有指纹，不补造
+        assert (rows[0][9], rows[1][9]) == ("Co2p", "Co2p~2")
         for row, region in zip(rows, (first, second), strict=True):
-            counts = [item[1] for item in list(wb[row[7]].values)[1:]]
+            counts = [item[1] for item in list(wb[row[9]].values)[1:]]
             np.testing.assert_array_equal(counts, region.counts)
 
 

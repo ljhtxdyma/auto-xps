@@ -120,7 +120,22 @@ def _region_meta(value) -> dict:
             _context_value(result[key])
     if "hv" in result:
         _require(_number(result["hv"]) > 0, "hv 必须为有限正数")
+    _digest_fields(result)
     return result
+
+
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _digest_fields(result: dict) -> None:
+    """来源指纹有固定形态；合法 JSON 类型不能替代 64 位十六进制或字节数。"""
+    if "source_sha256" in result:
+        digest = result["source_sha256"]
+        _require(isinstance(digest, str) and len(digest) == 64 and set(digest) <= _HEX_DIGITS,
+                 "source_sha256 必须为 64 位小写十六进制字符串")
+    if "source_bytes" in result:
+        size = result["source_bytes"]
+        _require(type(size) is int and size >= 0, "source_bytes 必须为非负整数")
 
 
 def _region(value: dict) -> XPSRegion:

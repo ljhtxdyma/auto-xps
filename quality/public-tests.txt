@@ -21,6 +21,7 @@ tests/test_publication_guard.py
 tests/test_identifiability.py
 tests/test_textbook_entry_feedback.py
 tests/test_contracts.py
+tests/test_provenance.py
 tests/test_session_boundaries.py
 tests/test_cli.py
 tests/test_ml.py

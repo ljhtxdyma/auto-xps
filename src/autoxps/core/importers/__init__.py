@@ -10,6 +10,7 @@ from autoxps.core.importers.text import read_two_column
 from autoxps.core.model import XPSRegion
 from autoxps.core.context import bind_source
 from autoxps.core.importers.reporting import ImportFailure, ImportResult, reported_file
+from autoxps.core.provenance import record_digest
 
 _TEXT_EXTS = {".csv", ".txt", ".dat", ".asc"}
 _INPUT_ERRORS = (ValueError, OSError, BadZipFile, ParseError)
@@ -173,7 +174,11 @@ def _import_by_extension(path: Path) -> ImportResult:
         return regions
     if not regions:
         raise ValueError(f"{path.name} 中没有有效光谱")
-    return reported_file(_bind_regions(regions, path), path)
+    result = reported_file(_bind_regions(regions, path), path)
+    for unreadable in record_digest(result):
+        result.add_issue(unreadable, "source_digest_unavailable", "warning",
+                         "无法读取源文件指纹；会话与报告将不含该文件的 SHA-256")
+    return result
 
 
 def _has_vamas_signature(path: Path) -> bool:

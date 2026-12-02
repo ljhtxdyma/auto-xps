@@ -14,6 +14,7 @@ import numpy as np  # noqa: E402
 import xlsxwriter  # noqa: E402
 
 from autoxps.core.model import XPSRegion  # noqa: E402
+from autoxps.core.provenance import BYTES_KEY, SHA256_KEY  # noqa: E402
 from autoxps.core.results import (  # noqa: E402
     SCOPE_NOTE, VALIDATION_NOTE, aligned_refined_fractions, analysis_notes, model_counts_scale,
     refined_fraction_label,
@@ -23,6 +24,7 @@ _UNCERTAINTY_NOTE = (
     "CNN采样标准差反映 MC-Dropout 采样波动，不是精修置信区间；精修不确定度未计算。"
     "旧峰归一权重保留历史数字，与 CNN 基准不同，请重新分析后比较。"
 ) + "\n" + SCOPE_NOTE + "\n" + VALIDATION_NOTE
+_UNRECORDED = "未记录"
 
 
 def _source_path(region: XPSRegion) -> str:
@@ -105,24 +107,29 @@ def _report_result(cnn, refined) -> dict:
 
 
 def _write_diagnostics_sheet(wb, region_results, data_sheets) -> None:
-    """逐区域保存与界面一致的完整说明及可读取的数值诊断。"""
+    """逐区域保存与界面一致的完整说明、可读取的数值诊断及源文件指纹。"""
     ws = wb.add_worksheet("诊断")
     bold = wb.add_format({"bold": True})
     wrapped = wb.add_format({"text_wrap": True, "valign": "top"})
     ws.write_row(0, 0, ["区域", "实际拟合点数", "峰高归一残差 RMSE",
-                        "残差 lag-1 相关", "Durbin–Watson", "完整分析说明", "数据源", "数据工作表"], bold)
+                        "残差 lag-1 相关", "Durbin–Watson", "完整分析说明", "数据源",
+                        "源文件 SHA-256", "源文件字节数", "数据工作表"], bold)
     fields = ("n_points", "residual_rmse", "residual_lag1", "durbin_watson")
     for row, (region, result) in enumerate(region_results, start=1):
         diagnostics = getattr(result.get("refined"), "diagnostics", None)
         values = [getattr(diagnostics, field, None) for field in fields]
         notes = analysis_notes(result)
-        ws.write_row(row, 0, [region.name, *values, notes, _source_path(region), data_sheets[row - 1]], wrapped)
+        ws.write_row(row, 0, [region.name, *values, notes, _source_path(region),
+                              region.meta.get(SHA256_KEY) or _UNRECORDED,
+                              region.meta.get(BYTES_KEY, _UNRECORDED), data_sheets[row - 1]], wrapped)
         ws.set_row(row, min(409, max(90, 15 * (notes.count("\n") + len(notes) // 50 + 1))))
     ws.set_column(0, 0, 24)
     ws.set_column(1, 4, 23)
     ws.set_column(5, 5, 110)
     ws.set_column(6, 6, 48)
-    ws.set_column(7, 7, 24)
+    ws.set_column(7, 7, 66)  # 64 位十六进制加内边距
+    ws.set_column(8, 8, 14)
+    ws.set_column(9, 9, 24)
     ws.freeze_panes(1, 1)
 
 
@@ -277,18 +284,22 @@ def _write_summary_sheet(
 
 
 def _write_summary_context(wb, ws, row: int, region, energy_shift: float = 0.0) -> int:
-    """保留结果表原有行位置，随后追加数据来源与解释说明。"""
+    """保留结果表原有行位置，随后追加数据来源、源文件指纹与解释说明。"""
     ws.write(row, 0, "数据源")
     ws.write(row, 1, _source_path(region))
     ws.write(row + 1, 0, "能量校准 (eV)")
     ws.write(row + 1, 1, float(energy_shift))
+    ws.write(row + 2, 0, "源文件 SHA-256")
+    ws.write(row + 2, 1, region.meta.get(SHA256_KEY) or _UNRECORDED)
+    ws.write(row + 3, 0, "源文件字节数")
+    ws.write(row + 3, 1, region.meta.get(BYTES_KEY, _UNRECORDED))
     note_format = wb.add_format({"text_wrap": True, "font_color": "#555555"})
-    ws.merge_range(row + 2, 0, row + 2, 2, _UNCERTAINTY_NOTE, note_format)
-    ws.set_row(row + 2, 90)
+    ws.merge_range(row + 4, 0, row + 4, 2, _UNCERTAINTY_NOTE, note_format)
+    ws.set_row(row + 4, 90)
     ws.set_column(0, 0, 35)
     ws.set_column(1, 1, 36)
     ws.set_column(2, 2, 20)
-    return row + 3
+    return row + 5
 
 
 def _write_figure(
