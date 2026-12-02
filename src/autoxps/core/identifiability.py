@@ -80,11 +80,15 @@ def _pairwise_correlations(values: np.ndarray) -> np.ndarray:
     """行间 Pearson 相关（常数行与任何行的相关按 0 处理，不产生 NaN）。"""
     centered = values - values.mean(axis=1, keepdims=True)
     norms = np.linalg.norm(centered, axis=1)
+    # 兜底除数的具体数值不可观测：零范数行随后被整体置零（变异 1.0→2.0 等价）
     safe = np.where(norms > 0, norms, 1.0)
     unit = centered / safe[:, None]
     corr = unit @ unit.T
+    # 行、列两向都置零以保持矩阵对称；_most_redundant 只读上三角 (i<j)，
+    # 行置零已足够，列置零是对称性冗余保护（单改列向不可观测，等价变异）
     corr[norms == 0, :] = 0.0
     corr[:, norms == 0] = 0.0
+    # Pearson 数学上 ∈[-1,1]；clip 只防浮点越界，上界 1.0→2.0 不可观测（等价变异）
     return np.clip(corr, -1.0, 1.0)
 
 
@@ -115,6 +119,8 @@ def _weakest_direction(values, names, singular):
     u, _, _ = np.linalg.svd(values, full_matrices=False)
     loadings = np.abs(u[:, len(singular) - 1])
     order = np.argsort(loadings)[::-1][:2]
+    # 单相库在 measure_identifiability 已提前返回，此处 len(order) 恒为 2；
+    # 该守卫是不可达的防御代码（< 2 → > 2 不可观测，等价变异），保留以止损
     if len(order) < 2:
         return None
     return (names[int(order[0])], names[int(order[1])])

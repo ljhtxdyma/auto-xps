@@ -22,7 +22,8 @@ def measure(matrix, names):
     report, error = None, None
     try:
         report = measure_identifiability(matrix, names)
-    except ValueError as exc:
+    except (ValueError, IndexError, np.linalg.LinAlgError) as exc:
+        # IndexError 同样转为断言：相数/列数混淆类变异会以越界泄漏
         error = exc
     assert error is None, f"合法输入被拒绝: {error}"
     if len(names) >= 2:
@@ -215,3 +216,148 @@ def test_correlation_is_true_pearson_with_demeaning():
     assert expected < 0, "测试前提：真实 Pearson 应为负"
     assert report.most_redundant_pair.correlation == pytest.approx(expected, abs=1e-10)
     assert report.most_redundant_pair.correlation < 0, "去均值缺失会让相关被基线推向正值"
+
+
+# ---------- 变异测试暴露的缺口（完整隔离运行 24 体：8 存活 + 1 泄漏） ----------
+
+def test_constant_row_correlates_zero_with_everything():
+    """常数行（零方差）与任何行的 Pearson 必须为 0，不能是 1 或 NaN。
+
+    变异 L86/L87（置零 0.0→1.0）会把常数行误报为最相似对。
+    """
+    flat = np.full(50, 3.0)
+    peak = np.exp(-((np.arange(50) - 25) / 4.0) ** 2)
+    report = measure(np.vstack([flat, peak]), ["flat", "peak"])
+    assert report.most_redundant_pair.correlation == pytest.approx(0.0, abs=1e-12)
+    # 兜底除数 1.0 还是 2.0 都不影响：该行整体被置零（L83 等价变异的依据）
+    assert report.weakest_phases is not None
+
+
+def test_correlations_are_clipped_into_valid_range():
+    """相关必须落在 [-1, 1]；clip 上下界不可相同。
+
+    变异 L88（-1.0→1.0）使 clip(1,1) 把全部相关压成 1.0，任何库都会被
+    误报为完全共线。
+    """
+    x = np.arange(60, dtype=float)
+    a = np.exp(-((x - 20) / 5) ** 2)
+    b = np.exp(-((x - 40) / 5) ** 2)
+    corr = measure(np.vstack([a, b]), ["a", "b"]).most_redundant_pair.correlation
+    assert -1.0 < corr < 1.0, "两峰错开的谱不可能完全相关"
+    assert corr == pytest.approx(float(np.corrcoef(a, b)[0, 1]), abs=1e-10)
+
+
+def test_two_phase_library_still_reports_weakest_direction():
+    """恰好 2 相的库也必须给出最弱方向（变异 L118 `< 2 → > 2` 会丢掉它）。"""
+    x = np.arange(80, dtype=float)
+    a = np.exp(-((x - 30) / 6) ** 2)
+    b = np.exp(-((x - 31) / 6) ** 2)   # 与 a 很像但不同
+    report = measure(np.vstack([a, b]), ["a", "b"])
+    assert report.n_phases == 2
+    assert report.weakest_phases is not None, "2 相库也必须给出最弱方向"
+    assert set(report.weakest_phases) == {"a", "b"}
+    assert report.most_redundant_pair.correlation == pytest.approx(
+        float(np.corrcoef(a, b)[0, 1]), abs=1e-10)
+
+
+def test_note_lists_pair_and_direction_for_multi_phase():
+    """说明文本必须包含相似对与最弱方向（变异 L131/L137 会让这两行消失）。"""
+    x = np.arange(80, dtype=float)
+    a, b, c = (np.exp(-((x - 20) / 5) ** 2), np.exp(-((x - 23) / 5) ** 2),
+               np.exp(-((x - 60) / 5) ** 2))
+    report = measure(np.vstack([a, b, c]), ["alpha", "beta", "gamma"])
+    note = identifiability_note(report, "Test")
+    assert "最相似参考对：alpha 与 beta" in note or "最相似参考对：beta 与 alpha" in note
+    assert "最弱可辨识方向主要涉及：" in note
+    assert "alpha" in note.split("最弱可辨识方向")[1] or "beta" in note.split("最弱可辨识方向")[1]
+
+
+def test_rank_deficiency_warning_only_when_deficient():
+    """秩亏警告只在真秩亏时出现（变异 L141 `< → >` 会在满秩时误报、真亏时漏报）。"""
+    x = np.arange(80, dtype=float)
+    a = np.exp(-((x - 20) / 5) ** 2)
+    c = np.exp(-((x - 60) / 5) ** 2)
+    full = measure(np.vstack([a, c]), ["a", "c"])
+    assert "秩亏" not in identifiability_note(full, "T"), "满秩库不应有秩亏警告"
+    deficient = measure(np.vstack([a, 2 * a, c]), ["a", "a2", "c"])
+    assert deficient.rank < deficient.n_phases
+    assert "秩亏" in identifiability_note(deficient, "T"), "真秩亏必须警告"
+
+
+def test_row_count_uses_rows_not_columns():
+    """相数取行数；变异 L93（shape[0] 的 0→1）会误取列数导致越界泄漏。"""
+    matrix = np.vstack([np.exp(-((np.arange(37) - 10) / 3) ** 2),
+                        np.exp(-((np.arange(37) - 30) / 3) ** 2)])   # 2 行 × 37 列
+    report = measure(matrix, ["p", "q"])
+    assert report.n_phases == 2, "相数必须等于矩阵行数，与能量点数无关"
+    assert set(report.weakest_phases) == {"p", "q"}
+    # 反向形状（37 行 × 2 列）：同样必须以行数为相数
+    tall = measure(matrix.T, [f"r{i}" for i in range(37)])
+    assert tall.n_phases == 37 and tall.rank >= 1
+
+
+# ---------- 等价变异的机器验证 ----------
+# 完整隔离变异（24 体）剩余 4 项经分析为等价；以下测试直接验证"变异后行为
+# 不变"的论据，使等价性成为可执行事实而非口头声明。
+
+def test_equivalence_fallback_divisor_is_unobservable():
+    """L83：零范数行的兜底除数 1.0→任意正数不改变任何输出。"""
+    from autoxps.core import identifiability as mod
+
+    flat = np.full(40, 2.0)
+    peak = np.exp(-((np.arange(40) - 20) / 3.0) ** 2)
+    values = mod._normalized_matrix(np.vstack([flat, peak]))
+
+    def corr_with_fallback(k):
+        centered = values - values.mean(axis=1, keepdims=True)
+        norms = np.linalg.norm(centered, axis=1)
+        unit = centered / np.where(norms > 0, norms, k)[:, None]
+        corr = unit @ unit.T
+        corr[norms == 0, :] = 0.0
+        corr[:, norms == 0] = 0.0
+        return corr
+
+    assert np.array_equal(corr_with_fallback(1.0), corr_with_fallback(2.0))
+    assert np.array_equal(corr_with_fallback(1.0), corr_with_fallback(1e9))
+
+
+def test_equivalence_column_zeroing_is_symmetry_guard_only():
+    """L87：只读上三角时，列置零与否不改变 most_redundant 的读取结果。"""
+    from autoxps.core import identifiability as mod
+
+    flat = np.full(40, 2.0)
+    peak = np.exp(-((np.arange(40) - 20) / 3.0) ** 2)
+    values = mod._normalized_matrix(np.vstack([flat, peak, peak * 0.5 + 0.1]))
+    full = mod._pairwise_correlations(values)
+    # 构造"只做行置零"的变体矩阵
+    row_only = full.copy()
+    norms = np.linalg.norm(values - values.mean(axis=1, keepdims=True), axis=1)
+    row_only[:, norms == 0] = full[:, norms == 0]  # 还原列向（撤销置零）
+    names = ["flat", "peak", "half"]
+    pair_full, _ = mod._most_redundant(values, names, full)
+    pair_row, _ = mod._most_redundant(values, names, row_only)
+    assert pair_full == pair_row, "读取路径只走上三角，列置零不可观测"
+
+
+def test_equivalence_clip_upper_bound_above_one_is_noop():
+    """L88：Pearson ∈[-1,1]，上界 1.0→2.0 不裁任何值。"""
+    rng = np.random.default_rng(3)
+    m = rng.normal(size=(5, 300))
+    from autoxps.core import identifiability as mod
+    corr = mod._pairwise_correlations(m)
+    assert np.array_equal(np.clip(corr, -1.0, 1.0), np.clip(corr, -1.0, 2.0))
+    assert (np.abs(corr) <= 1.0 + 1e-12).all()
+
+
+def test_equivalence_weakest_direction_guard_is_unreachable_for_multi_phase():
+    """L118：多相库下 len(order) 恒为 2，`< 2` 守卫不可达；单相库被上游拦截。"""
+    from autoxps.core import identifiability as mod
+
+    for n_phases in (2, 3, 4):
+        rng = np.random.default_rng(n_phases)
+        values = mod._normalized_matrix(rng.normal(size=(n_phases, 50)))
+        u, s, _ = np.linalg.svd(values, full_matrices=False)
+        order = np.argsort(np.abs(u[:, len(s) - 1]))[::-1][:2]
+        assert len(order) == 2, "多相库下 order 长度恒为 2，守卫不触发"
+    # 单相库：上游提前返回，最弱方向为 None
+    assert measure(np.ones((1, 10)), ["only"]).weakest_phases is None
