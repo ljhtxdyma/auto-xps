@@ -58,10 +58,13 @@ def test_gas_table_and_loss_curves():
 
 
 def test_cli_nap_smoke():
+    # 显式 UTF-8：子进程在 PYTHONUTF8=1 下输出 UTF-8，而父进程若以 -I 启动
+    # （quality/mutation.py 的隔离子进程）会忽略该变量、回落 GBK 解码，
+    # text=True 则在解码 `≈`(E2 89 88) 时抛 UnicodeDecodeError 使 stdout 为 None。
     r = subprocess.run(
         [sys.executable, "-m", "autoxps.cli", "nap", "--gas", "N2",
          "--pressure", "1", "--distance-mm", "0.5"],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
     )
     assert r.returncode == 0
     assert "IMFP = 1.316 mm" in r.stdout and "31.6%" in r.stdout

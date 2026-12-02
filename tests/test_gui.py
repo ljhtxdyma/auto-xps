@@ -1051,6 +1051,7 @@ def test_identify_rows_readback_and_export_pick(qapp, tmp_path, monkeypatch):
     win._regions.append(XPSRegion(name="C1s", be=np.linspace(280, 292, 40),
                                   counts=np.exp(-((np.linspace(280, 292, 40) - 285) ** 2) * 2) * 100))
     win._on_textbook_clicked()
+    assert win._identify is not None, "化学态归属入口应生成归属表"
     rows = win._identify_rows()
     assert rows and rows[0][0] == "C1s" and "C" in rows[0][1]  # 第二列为元素/区域合显
 

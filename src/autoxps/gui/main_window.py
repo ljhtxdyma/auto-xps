@@ -1154,9 +1154,11 @@ class MainWindow(QMainWindow):
             self._feedback("[提示] 先打开数据再进行化学态归属")
             return
         from autoxps.identify.engine import identify_all
-        from autoxps.knowledge.textbook import TextbookKB
 
-        reports = identify_all(self._regions, TextbookKB.load(), manual_shifts=self._calibrations)
+        kb = self._load_textbook_kb()
+        if kb is None:
+            return  # 已在 _load_textbook_kb 给出可见反馈
+        reports = identify_all(self._regions, kb, manual_shifts=self._calibrations)
         if not reports:
             self._feedback("[提示] 未找到可归属的元素区域")
             return
@@ -1166,6 +1168,26 @@ class MainWindow(QMainWindow):
         self._fill_identify_table(reports)
         self._log_identify_reports(reports)
         self._focus_identify_tab()  # 结果就在眼前，不用在几十个区域页里找
+
+    def _load_textbook_kb(self):
+        """加载教材知识库；缺失或损坏时给出可见反馈并返回 None。
+
+        公开源码分发不含私有知识库：此入口必须明确告知，而不是让
+        FileNotFoundError 在 Qt 槽内静默消失（用户视角为"点了没反应"）。
+        """
+        from autoxps.knowledge.textbook import DEFAULT_KB, TextbookKB
+
+        try:
+            return TextbookKB.load()
+        except FileNotFoundError:
+            self._feedback(
+                "[不可用] 化学态归属需要教材知识库文件，当前安装未包含："
+                f"{DEFAULT_KB.name}。数据导入、CNN/精修、会话与报告不受影响。"
+            )
+            return None
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            self._feedback(f"[不可用] 教材知识库无法解析（{DEFAULT_KB.name}）：{exc}")
+            return None
 
     def _focus_identify_tab(self) -> None:
         """自动跳到元素归属页（懒建表已保证存在）。"""

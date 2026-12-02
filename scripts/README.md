@@ -11,7 +11,7 @@
 | `build_release.py` | 限定工具链 PATH，在全新候选/缓存目录构建；不直接替换正式发行。 |
 | `finalize_dist.py` | 补发行说明、许可和图标；候选阶段使用 `--skip-shortcut`，发布后再改桌面入口。 |
 | `patch_scipy_for_pyinstaller.py` | 本机科学栈已复现的冻结兼容补丁；锚点不匹配时拒绝修改。升级 SciPy 后先验证是否仍需。 |
-| `run_mutation_subset.py` | 可选变异回归子集；不替代完整工程门和科学验收，不把超时当检出。 |
+| `run_mutation_subset.py` | 可选变异回归子集；默认用内置清单，也可传入本次改动的模块路径。每个变异体跑全量测试，全量不可行；不替代完整工程门和科学验收，不把超时当检出。 |
 | `sign_exe.ps1` | 有有效代码签名证书时才手动使用；优先证书库指纹方式。未签名包不能据此宣称已签名。 |
 | `validate_co2p.py`、`validate_thermo.py`、`compare_phi_human.py` | 探索性比较工具；其历史报告不能充当严格科学验收结果。优先运行上面的两个正式验收入口。 |
 | `gui_screenshot.py`、`demo_nap_effect.py` | 界面/散射演示；截图存在不证明交互或科学结论正确，运行前检查输出位置。 |

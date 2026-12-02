@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import venv
@@ -165,8 +166,20 @@ def test_cmd_is_ascii_with_crlf():
     assert b"\n" not in content.replace(b"\r\n", b"")
 
 
+def _cmd_venv_python():
+    for candidate in (ROOT / ".venv/Scripts/python.exe", ROOT / ".venv/bin/python"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")
 def test_cmd_help_has_no_shell_errors():
+    python = _cmd_venv_python()
+    if python is None:
+        # 公开克隆（README 的安装步骤之前）没有 .venv：这不是本测试的对象。
+        # 缺 venv 时 cmd 会以本地化（中文 GBK）文本报错，见下一个测试。
+        pytest.skip("project .venv not created yet")
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", str(ROOT / "quality/check.cmd"), "--help"],
         capture_output=True, encoding="utf-8", timeout=30,
@@ -174,6 +187,44 @@ def test_cmd_help_has_no_shell_errors():
     assert result.returncode == 0
     assert "--mutate" in result.stdout
     assert result.stderr == ""
+
+
+def test_mutation_subset_script_runs_only_requested_modules():
+    """子集脚本默认用内置清单；传入模块路径时只跑这些模块，
+    使改动方可以对自己的模块复现变异证据。"""
+    saved_path, saved_modules = list(sys.path), dict(sys.modules)
+    spec = importlib.util.spec_from_file_location(
+        "mutation_subset_under_test", ROOT / "scripts/run_mutation_subset.py")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        default = module.select_files([])
+        assert [p.relative_to(ROOT).as_posix() for p in default] == module.SUBSET
+        requested = ["src/autoxps/core/identifiability.py", "src/autoxps/core/results.py"]
+        assert module.select_files(requested) == [ROOT / p for p in requested]
+        # 路径不存在时在启动引擎前就以 2 退出
+        assert module.main(["src/does/not/exist.py"]) == 2
+    finally:
+        sys.path[:] = saved_path
+        for name in set(sys.modules) - set(saved_modules):
+            del sys.modules[name]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")
+def test_cmd_without_venv_reports_in_ascii(tmp_path):
+    """无 .venv 的克隆：check.cmd 必须自己给出 ASCII 英文提示并以 2 退出，
+    而不是让 cmd.exe 输出本地化（GBK）错误——公开 CI 在中文 Windows 上
+    曾因解码 cmd 的中文报错而崩溃。"""
+    gate = tmp_path / "quality"
+    gate.mkdir()
+    shutil.copyfile(ROOT / "quality/check.cmd", gate / "check.cmd")
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(gate / "check.cmd"), "--help"],
+        capture_output=True, timeout=30,
+    )
+    assert result.returncode == 2
+    assert b".venv not found" in result.stderr
+    result.stderr.decode("ascii")  # 不含本地化字节
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")

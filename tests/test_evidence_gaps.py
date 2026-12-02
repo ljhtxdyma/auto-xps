@@ -170,6 +170,7 @@ def test_full_verdict_survives_gui_session_and_excel(kb, tmp_path):
         win.load_file(source)
         assert len(win._regions) == 1
         win._on_textbook_clicked()
+        assert win._identify is not None, "化学态归属入口应生成归属表"
         rows = win._identify_rows()
         assert len(rows) == 1 and len(rows[0]) == 6
         verdict = rows[0][5]

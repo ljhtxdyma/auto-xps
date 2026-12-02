@@ -124,6 +124,7 @@ def test_manual_charge_shift_render_and_identify(qapp, tmp_path):
     win._render_current()  # 不炸
     # 归属走平移副本：284.8 应命中吸附碳（原本 287 会偏）
     win._on_textbook_clicked()
+    assert win._identify is not None, "化学态归属入口应生成归属表"
     rows = win._identify_rows()
     assert rows and "284.8" in rows[0][2]
     win.close()
