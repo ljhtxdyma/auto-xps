@@ -91,7 +91,8 @@ def identifiability_note_for_phases(phases: list[str]) -> str | None:
 
     纯几何计算、无副作用；旧会话结果同样适用。不向结果字典写入对象，
     保持会话可序列化。参考库缺失（如裁剪安装）或参考谱数据异常时静默
-    返回 None——诊断说明绝不能让结果展示/报告主流程失败。
+    返回 None——诊断说明绝不能让结果展示/报告主流程失败，故此处不枚举
+    异常类型（枚举必然不全）；三条公开参考库的正常路径由测试锁定。
     """
     from autoxps.core.identifiability import identifiability_note, measure_identifiability
     from autoxps.knowledge.library import ReferenceLibrary
@@ -105,9 +106,9 @@ def identifiability_note_for_phases(phases: list[str]) -> str | None:
     try:
         library = ReferenceLibrary.load(data_path(family[1]))
         report = measure_identifiability(library.matrix(), library.phase_names)
-    except (OSError, ValueError, np.linalg.LinAlgError):
+        return identifiability_note(report, family[0])
+    except Exception:  # noqa: BLE001 —— 契约见上：宁缺说明，不拖垮主流程
         return None
-    return identifiability_note(report, family[0])
 
 
 def _fit_notes(result, refined) -> list[str]:

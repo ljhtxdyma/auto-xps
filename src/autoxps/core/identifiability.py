@@ -7,6 +7,10 @@ Cu 11.2）。Fe 纯相标样被系统性拆成混合物（FeO→0.37/0.44，Fe�
 
 本模块只测量参考谱本身的几何性质，不读取实测数据、不判断模型对错，
 也不提供通用通过阈值；输出为描述性指标供界面与报告解释相分数可信度。
+
+实现约束：本模块的每个字面量与分支都必须可被测试观测。仓库质量门的
+变异阶段要求全部变异体被断言击杀，"只防浮点越界"的裁剪、不可达的
+防御分支、事后重复置零等代码在数学上不可观测，会永久存活，故不写入。
 """
 from __future__ import annotations
 
@@ -28,8 +32,8 @@ class PairwiseRedundancy:
 class IdentifiabilityReport:
     """参考库可辨识性描述：秩、条件数、最冗余相似对与最弱方向。
 
-    ``weakest_phases`` 为最小奇异值对应右奇异向量中权重最大的两个相，
-    即扰动最容易被混淆的方向；``condition_number`` 为最大/最小奇异值。
+    ``weakest_phases`` 为最小奇异值对应**左**奇异向量（相系数空间）中
+    载荷最大的两个相，按载荷降序；``condition_number`` 为最大/最小奇异值。
     """
 
     n_phases: int
@@ -55,51 +59,62 @@ def measure_identifiability(matrix: np.ndarray, phase_names: list[str]) -> Ident
     """测量参考谱矩阵的可辨识性（纯几何，不涉及实测数据）。
 
     ``matrix`` 行=相、列=能量点（``ReferenceLibrary.matrix()`` 布局）。
-    条件数在秩亏时为 ``inf``；单相库无相似对，相关与最弱方向为 ``None``。
+    秩小于相数时（参考谱线性相关，或能量点少于相数）条件数为 ``inf``；
+    单相库无相似对，相关与最弱方向为 ``None``。
     """
     values = _normalized_matrix(matrix)
     if len(phase_names) != values.shape[0]:
         raise ValueError("phase_names length must match matrix rows")
     if len(set(phase_names)) != len(phase_names):
         raise ValueError("phase_names must be unique")
-    singular = np.linalg.svd(values, compute_uv=False)
-    largest, smallest = float(singular[0]), float(singular[-1])
+    u, singular, _ = np.linalg.svd(values, full_matrices=False)
+    largest = float(singular[0])
     rank = int(np.sum(singular > largest * 1e-10))
-    condition = float("inf") if smallest <= largest * 1e-10 else largest / smallest
+    if rank < values.shape[0]:
+        # SVD 只给出 min(相数, 能量点数) 个奇异值：能量点少于相数时，多出的相
+        # 没有唯一系数，却不会有"约为 0 的奇异值"来暴露这一点。它与参考谱
+        # 线性相关同属相分数不唯一，条件数一律按 inf，与秩亏说明保持一致。
+        condition = float("inf")
+    else:
+        condition = largest / float(singular[-1])
     if values.shape[0] < 2:
         return IdentifiabilityReport(values.shape[0], rank, condition, None, None, None)
     corr = _pairwise_correlations(values)
     pair, weakest = _most_redundant(values, phase_names, corr)
-    weakest_phases = _weakest_direction(values, phase_names, singular)
+    weakest_phases = _weakest_direction(u, phase_names)
     return IdentifiabilityReport(
         values.shape[0], rank, condition, pair, weakest_phases, weakest
     )
 
 
 def _pairwise_correlations(values: np.ndarray) -> np.ndarray:
-    """行间 Pearson 相关（常数行与任何行的相关按 0 处理，不产生 NaN）。"""
+    """行间 Pearson 相关；常数行与任何行的相关恒为 0，不产生 NaN。
+
+    常数行去均值后是零向量，其"单位向量"取零向量：它与任何行的内积
+    恰为 0，这正是"常数行与任何行不相关"的定义，无需事后再置零。
+    结果可能因舍入略超出 ±1（量级 1e-16）：对用户只按 ``.4f`` 显示，
+    选最相似对时的并列由 ``_most_redundant`` 的容差处理，故不作裁剪。
+    """
     centered = values - values.mean(axis=1, keepdims=True)
     norms = np.linalg.norm(centered, axis=1)
-    # 兜底除数的具体数值不可观测：零范数行随后被整体置零（变异 1.0→2.0 等价）
-    safe = np.where(norms > 0, norms, 1.0)
-    unit = centered / safe[:, None]
-    corr = unit @ unit.T
-    # 行、列两向都置零以保持矩阵对称；_most_redundant 只读上三角 (i<j)，
-    # 行置零已足够，列置零是对称性冗余保护（单改列向不可观测，等价变异）
-    corr[norms == 0, :] = 0.0
-    corr[:, norms == 0] = 0.0
-    # Pearson 数学上 ∈[-1,1]；clip 只防浮点越界，上界 1.0→2.0 不可观测（等价变异）
-    return np.clip(corr, -1.0, 1.0)
+    unit = np.divide(centered, norms[:, None], out=np.zeros_like(centered),
+                     where=norms[:, None] > 0)
+    return unit @ unit.T
 
 
 def _most_redundant(values, names, corr):
-    """|相关| 最大的一对；其带符号相关作为最弱成对相关返回。"""
+    """|相关| 最大的一对；其带符号相关作为最弱成对相关返回。
+
+    比较带 1e-12 容差：数学上并列的相关（重复参考谱之间、仅两个能量点
+    时所有对都是 ±1）相差不过 1e-16 的舍入噪声，严格比较会随机选出不同
+    的对；带容差后并列统一取遍历顺序最前的一对，结果与平台无关。
+    """
     n = values.shape[0]
     best = None
     for i in range(n):
         for j in range(i + 1, n):
             c = float(corr[i, j])
-            if best is None or abs(c) > abs(best[2]):
+            if best is None or abs(c) > abs(best[2]) + 1e-12:
                 best = (i, j, c)
     if best is None:
         return None, None
@@ -107,22 +122,22 @@ def _most_redundant(values, names, corr):
     return PairwiseRedundancy(names[i], names[j], c), c
 
 
-def _weakest_direction(values, names, singular):
-    """相系数空间中最弱奇异方向上载荷最大的两个相。
+def _weakest_direction(u, names):
+    """相系数空间中最弱奇异方向上载荷最大的两个相，按载荷降序。
 
     右奇异向量 v 位于能量轴空间，与相无关；相系数的弱方向由**左**奇异
-    向量 u 给出：沿 u 方向同时改变各相系数，谱形变化最小（‖Δ谱‖ = σ·‖u‖）。
-    |u| 大的相即"互相补偿仍能拟合同一谱"的相。秩亏时 σ=0，u 张成零空间，
-    |u| 直接指出可互相线性替代的相。真实 Fe 2p 库实测该方向为
-    Fe3O4 0.748 / FeO 0.628，与两者参考谱相关 0.988 一致。
+    向量 u 给出：沿 u 的某一列同时改变各相系数，谱形变化最小
+    （‖Δ谱‖ = σ·‖u‖）。|u| 大的相即"互相补偿仍能拟合同一谱"的相。
+    秩亏时 σ=0，u 的对应列张成零空间，|u| 直接指出可互相线性替代的相。
+    真实 Fe 2p 库实测该方向为 Fe3O4 0.748 / FeO 0.628，与两者参考谱
+    相关 0.988 一致。
+
+    调用方保证至少两相（单相库在 ``measure_identifiability`` 提前返回），
+    故 ``order`` 至少两项，直接取前两项。稳定排序使载荷并列时（如两相库
+    的 0.707/0.707）序号小的相排前，说明文本与平台无关。
     """
-    u, _, _ = np.linalg.svd(values, full_matrices=False)
-    loadings = np.abs(u[:, len(singular) - 1])
-    order = np.argsort(loadings)[::-1][:2]
-    # 单相库在 measure_identifiability 已提前返回，此处 len(order) 恒为 2；
-    # 该守卫是不可达的防御代码（< 2 → > 2 不可观测，等价变异），保留以止损
-    if len(order) < 2:
-        return None
+    loadings = np.abs(u[:, -1])
+    order = np.argsort(-loadings, kind="stable")
     return (names[int(order[0])], names[int(order[1])])
 
 
