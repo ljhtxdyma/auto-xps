@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 import torch
 
+from autoxps.core.model import XPSRegion
 from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.ml.dataset import load_splits
 from autoxps.ml.models import RegressionCNN, mc_predict
+from autoxps.ml.predict import PhasePredictor, _validate_prediction
 from autoxps.ml.train import train
 from autoxps.sim.dataset import generate
 from contracts import call, raises
@@ -155,3 +157,90 @@ def test_predict_normalizes_input_and_spectrum(monkeypatch):
     assert float(np.asarray(captured["x"]).max()) == pytest.approx(1.0)
     assert float(np.max(out["spectrum"])) == pytest.approx(1.0)
     assert out["fractions"].shape == (3,)
+
+
+def _stub_predictor(monkeypatch, grid):
+    """不加载真实模型的预测器：Monte Carlo 推理替换为固定输出，并记录每次调用的采样次数。"""
+    import autoxps.ml.predict as predict_module
+
+    samples = []
+
+    def fake_mc(model, x, n=0):
+        samples.append(n)
+        return np.full((1, 2), .5), np.zeros((1, 2))
+
+    monkeypatch.setattr(predict_module, "mc_predict", fake_mc)
+    predictor = call(PhasePredictor, torch.nn.Linear(1, 1), ["A", "B"], np.asarray(grid, dtype=float))
+    return predictor, samples
+
+
+def _peaked_region(be):
+    """首点最高、向高结合能衰减的谱：不全是零，也不平坦。"""
+    be = np.asarray(be, dtype=float)
+    return call(XPSRegion, "Co2p", be, 10. + 1000. * np.exp(-((be - be[0]) / .4) ** 2))
+
+
+def test_predict_draws_twenty_monte_carlo_samples_by_default(monkeypatch):
+    predictor, samples = _stub_predictor(monkeypatch, np.arange(770., 840.001, .1))
+    assert isinstance(call(predictor.predict, _peaked_region(predictor.be_grid)), dict)
+    assert samples == [20]
+
+
+@pytest.mark.parametrize("be", [[800., 810., 820.], [740., 750., 760.]])
+def test_predict_reports_both_energy_ranges_when_the_region_misses_the_grid(monkeypatch, be):
+    predictor, samples = _stub_predictor(monkeypatch, [770., 780., 790.])
+    region = call(XPSRegion, "Co2p", np.asarray(be), np.full(len(be), 100.))
+    raises(ValueError, predictor.predict, region,
+           match=rf"区域 {be[0]:.0f}~{be[-1]:.0f} eV 与模型网格 770~790 eV 不重叠")
+    assert samples == []
+
+
+STUB_GRID = np.array([770., 770.25, 770.5, 770.75, 771.])  # 步长 0.25 eV 可被二进制精确表示，边界无舍入
+
+
+@pytest.mark.parametrize("be", [
+    [771., 771.5, 772.],      # 只在模型网格上端相接：重采样后只有一个点有信号
+    [770.875, 771.5, 772.],   # 上端重叠半个步长
+    [769., 769.5, 770.],      # 只在下端相接
+    [769., 770.125],          # 下端重叠半个步长
+])
+def test_predict_rejects_a_region_overlapping_less_than_one_grid_step(monkeypatch, be):
+    """仅端点相接的区域此前会被静默预测：越界补零后谱几乎全零，输出与输入无关。"""
+    predictor, samples = _stub_predictor(monkeypatch, STUB_GRID)
+    raises(ValueError, predictor.predict, _peaked_region(be), match="不重叠")
+    assert samples == []
+
+
+@pytest.mark.parametrize("be", [
+    [770.5, 770.75, 771.],          # 上端恰好一个步长
+    [769.5, 770., 770.25],          # 下端恰好一个步长
+    [769.9, 770.1, 770.3],          # 跨过下端，网格内多于一个步长
+    [770.7, 770.9, 771.1],          # 跨过上端，网格内多于一个步长
+])
+def test_predict_accepts_a_region_overlapping_at_least_one_grid_step(monkeypatch, be):
+    predictor, samples = _stub_predictor(monkeypatch, STUB_GRID)
+    assert isinstance(call(predictor.predict, _peaked_region(be)), dict)
+    assert samples == [20]
+
+
+@pytest.mark.parametrize("mean,std", [
+    (np.full((1, 1, 2), .5), np.zeros((1, 2))),
+    (np.full((1, 2), .5), np.zeros((2, 1))),
+])
+def test_validation_rejects_a_wrong_shape_on_either_side(mean, std):
+    raises(ValueError, _validate_prediction, mean, std, 2, match="相数不匹配")
+
+
+@pytest.mark.parametrize("mean,message", [
+    ([[1.5, 1.5]], "超出有效范围"),  # 先按单相越界报出，不落到"和不为 1"
+    ([[.2, .3]], "之和不为 1"),
+    ([[0., 0.]], "之和不为 1"),
+])
+def test_validation_names_which_rule_a_fraction_vector_breaks(mean, message):
+    raises(ValueError, _validate_prediction, np.array(mean, dtype=float), np.zeros((1, len(mean[0]))),
+           len(mean[0]), match=message)
+
+
+def test_validation_accepts_pure_phase_and_zero_uncertainty_boundaries():
+    """纯相（分数恰为 1 和 0）与零采样标准差都是合法输出，边界值不得被当成越界。"""
+    call(_validate_prediction, np.array([[1., 0.]]), np.zeros((1, 2)), 2)
