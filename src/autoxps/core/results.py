@@ -68,7 +68,46 @@ def analysis_notes(result: dict) -> str:
         notes.append(diagnostics_notes(refined))
     if any("Cu" in phase for phase in result.get("phases", [])):
         notes.append("Cu⁰ / Cu⁺ 的 2p 谱重叠，判定需结合 Cu LMM 俄歇信息。")
+    identifiability = identifiability_note_for_phases(result.get("phases", []))
+    if identifiability:
+        notes.append(identifiability)
     return "\n".join(notes)
+
+
+# (族名, 参考库目录, 相名列表)。匹配时用 sorted(相名) 作键，与结果中的相顺序无关；
+# 相名在三个公开参考库中唯一。不手写排序后的元组，避免键序笔误。
+_IDENTIFIABILITY_FAMILIES: list[tuple[str, str, tuple[str, ...]]] = [
+    ("Co2p", "references", ("Co metal", "CoO", "Co3O4")),
+    ("Cu2p", "references-cu2p", ("Cu metal", "Cu2O", "CuO")),
+    ("Fe2p", "references-fe2p", ("Fe metal", "Fe2O3", "Fe3O4", "FeO")),
+]
+_IDENTIFIABILITY_BY_PHASES = {
+    tuple(sorted(phases)): (family, folder) for family, folder, phases in _IDENTIFIABILITY_FAMILIES
+}
+
+
+def identifiability_note_for_phases(phases: list[str]) -> str | None:
+    """按相名匹配公开参考库并返回可辨识性说明；无法匹配时返回 None。
+
+    纯几何计算、无副作用；旧会话结果同样适用。不向结果字典写入对象，
+    保持会话可序列化。参考库缺失（如裁剪安装）或参考谱数据异常时静默
+    返回 None——诊断说明绝不能让结果展示/报告主流程失败。
+    """
+    from autoxps.core.identifiability import identifiability_note, measure_identifiability
+    from autoxps.knowledge.library import ReferenceLibrary
+    from autoxps.paths import data_path
+
+    if not phases:
+        return None
+    family = _IDENTIFIABILITY_BY_PHASES.get(tuple(sorted(phases)))
+    if family is None:
+        return None
+    try:
+        library = ReferenceLibrary.load(data_path(family[1]))
+        report = measure_identifiability(library.matrix(), library.phase_names)
+    except (OSError, ValueError, np.linalg.LinAlgError):
+        return None
+    return identifiability_note(report, family[0])
 
 
 def _fit_notes(result, refined) -> list[str]:
