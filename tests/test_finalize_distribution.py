@@ -82,7 +82,10 @@ def test_shortcut_requires_complete_assets(finalize, tmp_path, monkeypatch, asse
     target = candidate(tmp_path)
     (target / "app.ico").write_bytes(b"icon")
     (target / asset).unlink()
-    monkeypatch.setattr(finalize.subprocess, "run", lambda *a, **k: pytest.fail("不完整候选不得改入口"))
+    def refuse(*args, **kwargs):
+        raise AssertionError("不完整候选不得改入口")  # 不用 pytest.fail：运行器只认 AssertionError
+
+    monkeypatch.setattr(finalize.subprocess, "run", refuse)
     raises(ValueError, finalize.make_desktop_shortcut, target, match="必须有")
 
 

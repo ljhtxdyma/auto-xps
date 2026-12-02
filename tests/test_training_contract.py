@@ -81,11 +81,24 @@ def test_zero_size_split_is_legal_outside_training(tmp_path):
     ({"x": [0., 1.]}, "长度"), ({"y": None}, "缺少"),
     ({"y": np.full((20, 4), b"1")}, "实数"),
     ({"labels": np.tile([-.1, .6, .5], (20, 1))}, "分数"),
-    ({"labels": np.tile([1.1, 0., 0.], (20, 1))}, "分数"),
+    ({"labels": np.tile([1.1, 0., 0.], (20, 1))}, r"必须在 \[0, 1\] 内"),  # 超界先于“之和”报出：两条消息都含“分数”
     ({"labels": np.full((20, 3), .2)}, "之和"),
 ])
 def test_dataset_rejects_structural_and_physical_invalid_arrays(tmp_path, updates, match):
     raises(ValueError, load_splits, _dataset(tmp_path / "bad.h5", updates=updates), match=match)
+
+
+@pytest.mark.parametrize("updates,meta,shapes", [
+    ({"x": np.array([0., 1.], dtype=np.float32), "y": np.ones((20, 2), dtype=np.float32)},
+     None, ((16, 1, 2), (16, 3))),
+    ({"labels": np.ones((20, 1), dtype=np.float32)},
+     {"phases": ["A"], "fraction_basis": "raw_reference", "schema_version": 1}, ((16, 1, 4), (16, 1))),
+], ids=["two-points", "one-phase"])
+def test_dataset_accepts_two_points_and_one_phase(tmp_path, updates, meta, shapes):
+    """上一例覆盖了谱点数、相数下界之外的一侧；这里覆盖下界本身：恰好两个谱点、恰好一个相可以读取。"""
+    train, val, test = call(load_splits, _dataset(tmp_path / "smallest.h5", updates=updates, meta=meta))
+    assert [len(part) for part in (train, val, test)] == [16, 2, 2]
+    assert (tuple(train.tensors[0].shape), tuple(train.tensors[1].shape)) == shapes
 
 
 @pytest.mark.parametrize("field", ["x", "y", "labels"])

@@ -115,6 +115,21 @@ def test_vamas_preserves_millielectronvolt_grid_and_source_metadata(tmp_path):
     assert region.meta["counts_unit"] == "counts/s" and region.meta["scans"] == 3
 
 
+@pytest.mark.parametrize("values,expected", [
+    ([-5., -1.25, 0., -2.5], [0., 0., 0., 0.]),    # 全部不大于 0：负基线同样裁到 0
+    ([0., 0., 0., 0.], [0., 0., 0., 0.]),          # 没有负值：保持原样
+    ([3.5, -1., 0., -2.5], [3.5, 0., 0., 0.]),     # 正负混合：只动负值
+    ([.5, -1., 0., -2.5], [.5, 0., 0., 0.]),       # 小于 1 的正值不是基线，照样保留
+])
+def test_vamas_clips_negative_baseline_whether_or_not_positive_counts_exist(tmp_path, values, expected):
+    """负基线噪声一律裁到 0，不依赖谱里有没有正值；小于 1 的正值不是基线，照样保留。"""
+    path = tmp_path / "baseline.vms"
+    path.write_text(vamas_document([("C", "1s", 284., .1, values, 1486.6, "Binding Energy")]),
+                    encoding="utf-8")
+    region = call(read_vamas, path)[0]
+    np.testing.assert_array_equal(region.counts, expected)
+
+
 def test_vamas_reused_parser_resets_blocks_and_header_after_each_file(tmp_path):
     parser = call(VamasParser)
     first = parser.parse_file(str(DATA / "bam_jrc620001.vms"))
@@ -137,6 +152,15 @@ def test_vamas_invalid_photon_energy_is_rejected(tmp_path, hv):
     path.write_text(vamas_document([("C", "1s", 280., .1, [1, 3, 1], hv,
                                     "Binding Energy")]), encoding="utf-8")
     raises(ValueError, read_vamas, path, match="光源能量")
+
+
+@pytest.mark.parametrize("hv", [1e-300, .5, 1253.6])
+def test_vamas_any_finite_positive_photon_energy_is_accepted(tmp_path, hv):
+    """规则是“有限正数”，没有另设下限：零点以上的正数一律接受（0 本身按缺值回退，见下一例）。"""
+    path = tmp_path / "small-hv.vms"
+    path.write_text(vamas_document([("C", "1s", 280., .1, [1, 3, 1], hv, "Binding Energy")]),
+                    encoding="utf-8")
+    assert call(read_vamas, path)[0].meta["hv"] == hv
 
 
 def test_vamas_missing_energy_ke_fallback_and_binding_axis_preserved():
