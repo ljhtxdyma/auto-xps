@@ -7,16 +7,17 @@ from PySide6.QtWidgets import QApplication, QFileDialog
 
 from autoxps.core.model import XPSRegion
 from autoxps.gui.main_window import MainWindow
+from contracts import call
 
 
 @pytest.mark.parametrize("shift", [-1.25, 0.0, 0.75])
 def test_csv_calibration_preserves_data_model_alignment(tmp_path, monkeypatch, shift):
     app = QApplication.instance() or QApplication([])
-    win = MainWindow()
+    win = call(MainWindow)
     try:
         energy = np.arange(930.0, 935.0)
         counts = np.array([1.0, 3.0, 5.0, 3.0, 1.0])
-        region = XPSRegion(name="Cu2p", be=energy.copy(), counts=counts.copy())
+        region = call(XPSRegion, name="Cu2p", be=energy.copy(), counts=counts.copy())
         # Deliberately coarser model grid: interpolation is required before export.
         refined = SimpleNamespace(grid=energy[::2], model_curve=counts[::2] / counts.max())
         win._regions = [region]
@@ -27,7 +28,7 @@ def test_csv_calibration_preserves_data_model_alignment(tmp_path, monkeypatch, s
         target = tmp_path / "calibrated.csv"
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
 
-        win._on_export_csv()
+        call(win._on_export_csv)
 
         data = np.loadtxt(target, delimiter=",", skiprows=1)
         np.testing.assert_allclose(data[:, 0], energy + shift)

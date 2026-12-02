@@ -14,14 +14,15 @@ from PySide6.QtWidgets import QApplication
 from autoxps.core.model import XPSRegion
 from autoxps.gui.main_window import MainWindow
 from autoxps.knowledge.textbook import TextbookKB
+from contracts import call
 
 
 @pytest.fixture
 def win(qapp=None):
     app = QApplication.instance() or QApplication([])
-    window = MainWindow()
+    window = call(MainWindow)
     be = np.linspace(280, 292, 60)
-    window._regions = [XPSRegion(name="C1s", be=be,
+    window._regions = [call(XPSRegion, name="C1s", be=be,
                                  counts=np.exp(-((be - 285) / 1) ** 2) * 100 + 3)]
     window._current_region = window._regions[0]
     yield window

@@ -7,6 +7,7 @@ import pytest
 
 from autoxps.core.model import XPSRegion
 from autoxps.report.xlsx import export_integrated_report, export_report
+from contracts import call, raises
 
 
 def _analysis(name="Co2p", source="sample.csv"):
@@ -28,17 +29,16 @@ def _analysis(name="Co2p", source="sample.csv"):
 
 
 def test_integrated_report_rejects_ambiguous_phase_assignment(tmp_path):
-    region, result = _analysis()
+    region, result = call(_analysis)
     result["refined"].phases = ["metal", "metal"]
-    with pytest.raises(ValueError, match="相"):
-        export_integrated_report(tmp_path / "invalid.xlsx", [(region, result)])
+    raises(ValueError, export_integrated_report, tmp_path / "invalid.xlsx", [(region, result)], match="相")
 
 
 @pytest.mark.parametrize("shift", [-1.3, 0.0, 2.1])
 def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_path, shift):
-    region, result = _analysis(source="sample-A/Co2p.csv")
+    region, result = call(_analysis, source="sample-A/Co2p.csv")
     region.meta["source_path"] = "resolved-sample-A/Co2p.csv"
-    out = export_report(
+    out = call(export_report,
         tmp_path / "single.xlsx", region, result, result["refined"], energy_shift=shift,
     )
     wb = openpyxl.load_workbook(out)
@@ -58,13 +58,13 @@ def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_p
 
 
 def test_integrated_report_separates_methods_and_tracks_each_sources_calibration(tmp_path):
-    first, result = _analysis(source="first/Co2p.csv")
-    second, other_result = _analysis(source="second/Co2p.csv")
+    first, result = call(_analysis, source="first/Co2p.csv")
+    second, other_result = call(_analysis, source="second/Co2p.csv")
     second.meta["source_path"] = "resolved-second/Co2p.csv"
     other_result["fractions"] = [0.1, 0.9]
     other_result["refined"] = None
     shifts = {id(first): 1.2, id(second): -0.8}
-    out = export_integrated_report(
+    out = call(export_integrated_report,
         tmp_path / "integrated.xlsx", [(first, result), (second, other_result)],
         energy_shifts=shifts,
     )
@@ -98,13 +98,13 @@ def test_integrated_report_separates_methods_and_tracks_each_sources_calibration
 def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_path, monkeypatch, shift):
     from autoxps.report import xlsx
 
-    region, result = _analysis()
+    region, result = call(_analysis)
     closed_figures = []
     original_close = xlsx.plt.close
     monkeypatch.setattr(xlsx.plt, "close", closed_figures.append)
     out = tmp_path / "figure.png"
     try:
-        xlsx._write_figure(out, region, result["refined"], energy_shift=shift)
+        call(xlsx._write_figure, out, region, result["refined"], energy_shift=shift)
         fig = closed_figures[-1]
         raw_line, model_line = fig.axes[0].lines
         np.testing.assert_allclose(raw_line.get_xdata(), region.be + shift)
@@ -120,8 +120,8 @@ def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_p
 
 @pytest.mark.parametrize("name", ["Summary", "SUMMARY", "'Co:2p/scan*?'", "'", "x" * 30 + "'tail"])
 def test_single_report_sanitizes_data_sheet_and_reserves_summary(tmp_path, name):
-    region, _ = _analysis(name=name)
-    out = export_report(tmp_path / "names.xlsx", region, None, None)
+    region, _ = call(_analysis, name=name)
+    out = call(export_report, tmp_path / "names.xlsx", region, None, None)
     wb = openpyxl.load_workbook(out)
     assert len(wb.sheetnames) == 3
     assert "诊断" in wb.sheetnames
@@ -136,7 +136,7 @@ def test_single_report_sanitizes_data_sheet_and_reserves_summary(tmp_path, name)
 def test_integrated_report_case_insensitive_names_and_default_shifts(tmp_path):
     names = ["Co2p", "CO2P", "总览", "元素归属", "[]:*?/\\"]
     regions_and_results = [_analysis(name=name) for name in names]
-    out = export_integrated_report(tmp_path / "names.xlsx", regions_and_results)
+    out = call(export_integrated_report, tmp_path / "names.xlsx", regions_and_results)
     wb = openpyxl.load_workbook(out)
     expected_data_sheets = ["Co2p", "CO2P~2", "总览~2", "元素归属~2", "-------"]
     assert wb.sheetnames == ["总览", *expected_data_sheets, "诊断"]

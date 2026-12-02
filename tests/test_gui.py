@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from autoxps.core.importers import sniff_and_import
+from contracts import call, raises
 
 DATA = Path(__file__).parent / "data"
 
@@ -20,14 +21,20 @@ def qapp():
 def _window(qapp):
     from autoxps.gui.main_window import MainWindow
 
-    return MainWindow()
+    return call(MainWindow)
+
+
+def load(win, path, expected):
+    """导入并确认谱数：界面把导入失败转成状态栏提示而不抛异常，必须断言动作已生效。"""
+    call(win.load_file, path)
+    assert len(win._regions) == expected, f"导入 {Path(path).name} 后应有 {expected} 条谱，实际 {len(win._regions)}"
 
 
 def test_window_loads_csv_and_shows_region(qapp, tmp_path):
     win = _window(qapp)
     f = tmp_path / "Co2p_test.csv"
     f.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
     assert win._tabs.count() == 2  # 区域页 + 日志页
     assert win._tabs.tabText(0).endswith("Co2p_test")
     win._tabs.setCurrentIndex(0)
@@ -40,7 +47,7 @@ def test_window_import_failure_logs(qapp, tmp_path):
     win = _window(qapp)
     bad = tmp_path / "bad.xyz"
     bad.write_text("x", encoding="utf-8")
-    win.load_file(bad)
+    call(win.load_file, bad)
     assert win._tabs.count() == 1  # 仅日志页
     assert "导入失败" in win._log.toPlainText()
 
@@ -49,7 +56,7 @@ def test_analysis_result_fills_table(qapp, tmp_path):
     win = _window(qapp)
     f = tmp_path / "r.csv"
     f.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
     win._tabs.setCurrentIndex(0)
     result = {
         "phases": ["Co metal", "CoO", "Co3O4"],
@@ -58,7 +65,7 @@ def test_analysis_result_fills_table(qapp, tmp_path):
         "grid": np.linspace(770, 840, 701),
         "spectrum": np.ones(701),
     }
-    win._on_analysis_done(result)
+    call(win._on_analysis_done, result)
     table = win.current_table()
     assert table.rowCount() == 3
     assert table.item(1, 0).text() == "CoO"
@@ -68,7 +75,7 @@ def test_analysis_result_fills_table(qapp, tmp_path):
 
 def test_analyze_without_region_warns(qapp):
     win = _window(qapp)
-    win._on_analyze_clicked()
+    call(win._on_analyze_clicked)
     assert "先在左侧选择" in win._log.toPlainText()
 
 
@@ -79,9 +86,9 @@ def _mini_model_dir(tmp_path):
     from autoxps.sim.dataset import generate
 
     refs = Path(__file__).parents[1] / "data" / "references"
-    h5 = generate(ReferenceLibrary.load(refs), n=48, seed=9, out_path=tmp_path / "m.h5")
+    h5 = call(generate, call(ReferenceLibrary.load, refs), n=48, seed=9, out_path=tmp_path / "m.h5")
     out = tmp_path / "model"
-    train(RegressionCNN(701, 3), h5, epochs=2, batch_size=16, out_dir=out, seed=0)
+    call(train, call(RegressionCNN, 701, 3), h5, epochs=2, batch_size=16, out_dir=out, seed=0)
     return out
 
 
@@ -95,30 +102,30 @@ def test_safe_refine_branches(tmp_path):
     from autoxps.ml.predict import PhasePredictor
 
     refs = Path(__file__).parents[1] / "data" / "references"
-    lib = ReferenceLibrary.load(refs)
-    predictor = PhasePredictor(
-        RegressionCNN(701, 3), lib.phase_names, lib.grid, library=lib
+    lib = call(ReferenceLibrary.load, refs)
+    predictor = call(PhasePredictor,
+        call(RegressionCNN, 701, 3), lib.phase_names, lib.grid, library=lib
     )
     matrix = lib.matrix()
     matrix = matrix / matrix.max(axis=1, keepdims=True)
-    good = XPSRegion(
+    good = call(XPSRegion,
         name="g", be=lib.grid, counts=(matrix.T @ [0.3, 0.4, 0.3]) * 300
     )
-    flat = XPSRegion(name="f", be=lib.grid, counts=np.full(701, 100.0))
+    flat = call(XPSRegion, name="f", be=lib.grid, counts=np.full(701, 100.0))
 
-    w = AnalysisWorker(predictor, good)
-    assert isinstance(w._safe_refine(np.array([0.3, 0.4, 0.3])), RefineResult)
-    w2 = AnalysisWorker(predictor, flat)
-    assert w2._safe_refine(np.array([0.3, 0.3, 0.4])) is None
+    w = call(AnalysisWorker, predictor, good)
+    assert isinstance(call(w._safe_refine, np.array([0.3, 0.4, 0.3])), RefineResult)
+    w2 = call(AnalysisWorker, predictor, flat)
+    assert call(w2._safe_refine, np.array([0.3, 0.3, 0.4])) is None
 
-    no_lib = PhasePredictor(RegressionCNN(701, 3), lib.phase_names, lib.grid)
-    w3 = AnalysisWorker(no_lib, good)
-    assert w3._safe_refine(None) is None
+    no_lib = call(PhasePredictor, call(RegressionCNN, 701, 3), lib.phase_names, lib.grid)
+    w3 = call(AnalysisWorker, no_lib, good)
+    assert call(w3._safe_refine, None) is None
 
 
 def test_export_button_requires_analysis(qapp):
     win = _window(qapp)
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert "先完成一次分析" in win._log.toPlainText()
 
 
@@ -132,7 +139,7 @@ def test_export_button_writes_report(qapp, tmp_path, monkeypatch):
         QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), ""))
     )
     win = _window(qapp)
-    region = XPSRegion(
+    region = call(XPSRegion,
         name="Co2p",
         be=np.linspace(770, 840, 701),
         counts=np.abs(np.random.default_rng(0).normal(50, 10, 701)),
@@ -146,7 +153,7 @@ def test_export_button_writes_report(qapp, tmp_path, monkeypatch):
     }
     win._regions = [region]
     win._analyses[id(region)] = win._last_analysis
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert out.exists()
     assert "导出" in win._log.toPlainText()
 
@@ -170,9 +177,9 @@ def test_analyze_button_full_path(qapp, tmp_path, monkeypatch):
         loads.append((Path(model), Path(refs)))
         return original_load(model, refs)
     monkeypatch.setattr(PhasePredictor, "load", recording_load)
-    win = MainWindow(model_dir=model_dir, refs_dir=refs_dir)
+    win = call(MainWindow, model_dir=model_dir, refs_dir=refs_dir)
     try:
-        win.load_file(DATA / "CoOx.json")
+        load(win, DATA / "CoOx.json", 2)
         win._tabs.setCurrentIndex(0)
         assert win._current_region is not None
         QTest.mouseClick(win._analyze_btn, Qt.LeftButton)
@@ -184,7 +191,7 @@ def test_analyze_button_full_path(qapp, tmp_path, monkeypatch):
         assert win.current_table().rowCount() == 3
         assert "完成" in win._log.toPlainText()
         assert loads == [(model_dir, refs_dir)]
-        assert win._get_predictor(win._current_region) is win._predictors["co2p"]
+        assert call(win._get_predictor, win._current_region) is win._predictors["co2p"]
         assert len(loads) == 1
     finally:
         if win._worker is not None:
@@ -208,12 +215,12 @@ def test_worker_runs_prediction(qapp, tmp_path):
     from autoxps.gui.workers import AnalysisWorker
 
     refs = Path(__file__).parents[1] / "data" / "references"
-    h5 = generate(ReferenceLibrary.load(refs), n=48, seed=9, out_path=tmp_path / "w.h5")
-    train(RegressionCNN(701, 3), h5, epochs=2, batch_size=16, out_dir=tmp_path, seed=0)
-    predictor = PhasePredictor.load(tmp_path, refs)
+    h5 = call(generate, call(ReferenceLibrary.load, refs), n=48, seed=9, out_path=tmp_path / "w.h5")
+    call(train, call(RegressionCNN, 701, 3), h5, epochs=2, batch_size=16, out_dir=tmp_path, seed=0)
+    predictor = call(PhasePredictor.load, tmp_path, refs)
 
-    region = sniff_and_import(DATA / "CoOx.json")[0]
-    worker = AnalysisWorker(predictor, region)
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
+    worker = call(AnalysisWorker, predictor, region)
     got: dict = {}
     worker.finished_ok.connect(lambda r: got.update(r))
     worker.failed.connect(lambda m: pytest.fail(f"worker 失败: {m}"))
@@ -236,9 +243,9 @@ def test_canvas_summary_and_theme(qapp, tmp_path, monkeypatch):
     from autoxps.gui.theme import apply_theme
 
     app = QApplication.instance() or QApplication([])
-    apply_theme(app)
-    canvas = SpectrumCanvas()
-    region = XPSRegion(
+    call(apply_theme, app)
+    canvas = call(SpectrumCanvas)
+    region = call(XPSRegion,
         name="t", be=np.linspace(1, 100, 500), counts=np.abs(np.random.default_rng(0).normal(5, 1, 500))
     )
     canvas.show_region(region)
@@ -246,16 +253,16 @@ def test_canvas_summary_and_theme(qapp, tmp_path, monkeypatch):
     assert not canvas._summary_label.isHidden()
     assert "R²" in canvas._summary_label.text()
     canvas.resize(600, 400)
-    canvas._position_summary()
+    call(canvas._position_summary)
     right_edge = canvas._summary_label.x() + canvas._summary_label.width()
     assert right_edge >= canvas.width() - 20  # 贴右下角
 
     from PySide6.QtWidgets import QMessageBox
 
-    MainWindow()  # 构建即覆盖布局路径
+    call(MainWindow)  # 构建即覆盖布局路径
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
-    win2 = MainWindow()
-    win2._show_about()  # 被替换为无模态，验证帮助菜单路径
+    win2 = call(MainWindow)
+    call(win2._show_about)  # 被替换为无模态，验证帮助菜单路径
 
 
 def test_main_entry_smoke(qapp, monkeypatch, tmp_path, preserved_entry_globals):
@@ -330,30 +337,30 @@ def _fake_refined(region):
 def test_residual_curve_window_and_offset(qapp):
     """残差仅在实测能量窗口内、带下移偏置；零分量相被滤出图例。"""
     win = _window(qapp)
-    region = sniff_and_import(DATA / "CoOx.json")[0]
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
     win._current_region = region
     refined = _fake_refined(region)
     scale = float(region.counts.max())
 
     win._view_flags["residual"] = True
-    be, y = win._residual_curve(refined, scale)
+    be, y = call(win._residual_curve, refined, scale)
     assert be.min() >= region.be.min() - 1e-9
     assert be.max() <= region.be.max() + 1e-9
     assert y.max() < 0.0  # 含 0.18·scale 下移偏置，与主曲线明确分离
     # 完美拟合 → 残差带应贴着 -0.18·scale 偏置线
     assert abs(float(y.max()) + 0.18 * scale) < 0.05 * scale
 
-    names = [name for name, _, _ in win._visible_components(refined, scale)]
+    names = [name for name, _, _ in call(win._visible_components, refined, scale)]
     assert names == ["Co3O4"]  # 零分量 Co metal 不进图例
 
     win._view_flags["residual"] = False
-    assert win._residual_curve(refined, scale) is None
+    assert call(win._residual_curve, refined, scale) is None
 
 
 def test_toggle_view_redraws_analysis(qapp):
     """显示开关：raw 即时隐藏；model/residual 开关触发重画（无异常）。"""
     win = _window(qapp)
-    region = sniff_and_import(DATA / "CoOx.json")[0]
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
     win._current_region = region
     win.canvas.show_region(region)
     refined = _fake_refined(region)
@@ -363,15 +370,15 @@ def test_toggle_view_redraws_analysis(qapp):
         "std": np.array([0.01, 0.01]),
         "refined": refined,
     }
-    win._on_analysis_done(win._last_analysis)  # 先完整画一次
+    call(win._on_analysis_done, win._last_analysis)  # 先完整画一次
     assert (win.width(), win.height()) == (1400, 860)  # KherveFitting 式大画布
     assert win.canvas._raw_item.opts["pen"].widthF() == pytest.approx(1.4)  # 实测曲线笔宽
 
-    win._toggle_view("raw", False)
+    call(win._toggle_view, "raw", False)
     assert win.canvas._raw_item.isVisible() is False
-    win._toggle_view("model", False)
+    call(win._toggle_view, "model", False)
     assert win._view_flags["model"] is False
-    win._toggle_view("residual", True)
+    call(win._toggle_view, "residual", True)
     assert win._view_flags["residual"] is True
     assert win._last_analysis is not None  # 重画未破坏分析状态
 
@@ -380,9 +387,9 @@ def test_splash_pixmap_and_message(qapp):
     """启动画面：品牌位图尺寸固定、进度消息可更新。"""
     from autoxps.gui.splash import AutoXPSSplash, build_splash_pixmap
 
-    pix = build_splash_pixmap()
+    pix = call(build_splash_pixmap)
     assert (pix.width(), pix.height()) == (640, 400)
-    splash = AutoXPSSplash()
+    splash = call(AutoXPSSplash)
     assert "启动" in splash.message()
     splash.show_message("加载科学计算栈…")
     assert splash.message() == "加载科学计算栈…"
@@ -396,7 +403,7 @@ def test_theme_font_size_applied(qapp):
     from autoxps.gui.theme import apply_theme
 
     app = QApplication.instance() or QApplication([])
-    apply_theme(app)
+    call(apply_theme, app)
     assert app.font().pointSize() == 10  # 新工作区提高字号可读性
 
 
@@ -427,9 +434,9 @@ def test_show_region_twice_keeps_single_raw(qapp):
     from autoxps.core.model import XPSRegion
     from autoxps.gui.canvas import SpectrumCanvas
 
-    canvas = SpectrumCanvas()
-    r1 = XPSRegion(name="a", be=np.linspace(770, 800, 31), counts=np.ones(31))
-    r2 = XPSRegion(name="b", be=np.linspace(780, 810, 31), counts=np.ones(31) * 2)
+    canvas = call(SpectrumCanvas)
+    r1 = call(XPSRegion, name="a", be=np.linspace(770, 800, 31), counts=np.ones(31))
+    r2 = call(XPSRegion, name="b", be=np.linspace(780, 810, 31), counts=np.ones(31) * 2)
     canvas.show_region(r1)
     canvas.show_region(r2)
     ax = canvas._plot.getPlotItem()
@@ -458,25 +465,24 @@ def test_vbar_states_and_toolbar_icon_size(qapp):
     toggles = [a for a in win._vbar.actions() if a.isCheckable()]
     assert [a.isChecked() for a in toggles] == [True, True, True, False, False, False]
     assert win._vbar.iconSize() == QSize(22, 22)
-    main_bar = next(tb for tb in win.findChildren(QToolBar) if tb.windowTitle() == "主工具栏")
+    main_bar = call(next, (tb for tb in win.findChildren(QToolBar) if tb.windowTitle() == "主工具栏"))
     assert main_bar.iconSize() == QSize(20, 20)
 
 
 def test_tab_changed_negative_index(qapp):
     """负索引（Qt 无标签页时的 currentChanged(-1)）不得切到最后一个区域。"""
     win = _window(qapp)
-    win.load_file(DATA / "CoOx.json")
-    assert len(win._regions) >= 2
-    win._on_tab_changed(0)
+    load(win, DATA / "CoOx.json", 2)
+    call(win._on_tab_changed, 0)
     first = win._regions[0]
-    win._on_tab_changed(-1)
+    call(win._on_tab_changed, -1)
     assert win._current_region is first
 
 
 def test_redraw_restores_cleared_items(qapp):
     """重画：恢复被清空的叠加；包络与分量全关时摘要隐藏。"""
     win = _window(qapp)
-    region = sniff_and_import(DATA / "CoOx.json")[0]
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
     win._current_region = region
     win.canvas.show_region(region)
     win._view_flags["residual"] = False
@@ -486,16 +492,16 @@ def test_redraw_restores_cleared_items(qapp):
         "std": np.array([0.01, 0.01]),
         "refined": _fake_refined(region),
     }
-    win._on_analysis_done(win._last_analysis)
+    call(win._on_analysis_done, win._last_analysis)
     assert win.canvas._analysis_items
     win.canvas.show_analysis([])
     assert not win.canvas._analysis_items
-    win._redraw_analysis()  # 有区域+有分析 → 必须恢复叠加
+    call(win._redraw_analysis)  # 有区域+有分析 → 必须恢复叠加
     assert win.canvas._analysis_items
     assert not win.canvas._summary_label.isHidden()
     win._view_flags["model"] = False
     win._view_flags["components"] = False
-    win._redraw_analysis()
+    call(win._redraw_analysis)
     assert win.canvas._summary_label.isHidden()
 
 
@@ -510,7 +516,7 @@ def test_visible_components_threshold_and_scale(qapp):
         phase_curves=[("边界相", np.full(50, 0.02))],
     )
     win = _window(qapp)
-    comps = win._visible_components(refined, 100.0)
+    comps = call(win._visible_components, refined, 100.0)
     assert [name for name, _, _ in comps] == ["边界相"]  # 0.02 > 0.02×0.5
     assert float(np.max(comps[0][2])) == pytest.approx(2.0)  # 0.02 × 100
     # 全零模型 → 1e-12 兜底，微幅分量（0.01）仍应可见
@@ -519,14 +525,14 @@ def test_visible_components_threshold_and_scale(qapp):
         model_curve=np.zeros(50),
         phase_curves=[("微幅", np.full(50, 0.01))],
     )
-    assert [name for name, _, _ in win._visible_components(zero, 1.0)] == ["微幅"]
+    assert [name for name, _, _ in call(win._visible_components, zero, 1.0)] == ["微幅"]
 
 
 def test_canvas_basics_margins_anchor_grid(qapp):
     """画布基础：无实测曲线时切可见性不抛错；边距/锚点/网格透明度。"""
     from autoxps.gui.canvas import SpectrumCanvas
 
-    canvas = SpectrumCanvas()
+    canvas = call(SpectrumCanvas)
     canvas.set_raw_visible(True)  # _raw_item 为 None → 安全返回
     m = canvas.layout().contentsMargins()
     assert (m.left(), m.top(), m.right(), m.bottom()) == (0, 0, 0, 0)
@@ -540,16 +546,16 @@ def test_canvas_curve_data_fill_and_narrow(qapp):
     from autoxps.core.model import XPSRegion
     from autoxps.gui.canvas import SpectrumCanvas
 
-    canvas = SpectrumCanvas()
+    canvas = call(SpectrumCanvas)
     canvas.resize(700, 420)
     canvas.show_region(
-        XPSRegion(name="t", be=np.linspace(770, 840, 71), counts=np.linspace(10, 100, 71))
+        call(XPSRegion, name="t", be=np.linspace(770, 840, 71), counts=np.linspace(10, 100, 71))
     )
     grid = np.linspace(770, 840, 71)
     ys = np.linspace(1.0, 2.0, 71)
     canvas.show_analysis([("A", grid, ys)], model=(grid, ys), residual=(grid, -ys))
-    env = next(it for it in canvas._analysis_items if it.name() == "拟合包络")
-    res = next(it for it in canvas._analysis_items if it.name() == "残差")
+    env = call(next, (it for it in canvas._analysis_items if it.name() == "拟合包络"))
+    res = call(next, (it for it in canvas._analysis_items if it.name() == "残差"))
     assert np.allclose(env.getData()[0], grid)  # 索引 0 = 能量轴
     assert np.allclose(res.getData()[0], grid)
     assert np.allclose(res.getData()[1], -ys)  # 索引 1 = 强度
@@ -557,7 +563,7 @@ def test_canvas_curve_data_fill_and_narrow(qapp):
     # 窄画布：摘要框贴最小 4px 边距
     canvas.resize(60, 12)
     canvas.show_summary("一段明显超过画布宽度的摘要文字" * 2)
-    canvas._position_summary()
+    call(canvas._position_summary)
     assert canvas._summary_label.x() == 4
     assert canvas._summary_label.y() == 4
 
@@ -572,7 +578,7 @@ def test_resolve_font_prefers_available(qapp, monkeypatch):
     monkeypatch.setattr(
         QFontDatabase, "families", staticmethod(lambda: ["Noto Sans CJK SC"])
     )
-    assert theme_mod.resolve_font() == "Noto Sans CJK SC"
+    assert call(theme_mod.resolve_font) == "Noto Sans CJK SC"
 
 
 def test_splash_asset_and_fallback(qapp, tmp_path, monkeypatch):
@@ -580,12 +586,12 @@ def test_splash_asset_and_fallback(qapp, tmp_path, monkeypatch):
     from autoxps.gui import splash as splash_mod
     from autoxps.gui.splash import build_splash_pixmap
 
-    pix = build_splash_pixmap()
+    pix = call(build_splash_pixmap)
     assert (pix.width(), pix.height()) == (640, 400)
     assert not pix.isNull()
 
     monkeypatch.setattr(splash_mod, "_SPLASH_PNG", tmp_path / "missing.png")
-    fallback = build_splash_pixmap()
+    fallback = call(build_splash_pixmap)
     assert (fallback.width(), fallback.height()) == (640, 400)
 
 
@@ -599,7 +605,7 @@ def test_icons_match_golden_and_dispatch(qapp):
     kinds = ("open", "export", "raw", "comp", "model", "residual", "smooth",
              "normalize", "range", "shift", "book")
     for kind in kinds:
-        pix = _draw_icon(kind, "#1F7AE0")
+        pix = call(_draw_icon, kind, "#1F7AE0")
         assert (pix.width(), pix.height()) == (22, 22)
         img = pix.toImage().convertToFormat(QImage.Format_ARGB32)
         golden = QImage(str(golden_dir / f"{kind}.png")).convertToFormat(
@@ -625,7 +631,7 @@ def test_log_tab_guard(qapp, tmp_path):
     win = _window(qapp)
     f = tmp_path / "Co2p_test.csv"
     f.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
     win._tabs.setCurrentIndex(1)  # 日志页：index == len(regions)
     assert win._tabs.tabText(1) == "日志"
     assert win._current_region is not None
@@ -640,7 +646,7 @@ def test_region_tab_contains_table(qapp, tmp_path):
     win = _window(qapp)
     f = tmp_path / "Co2p_test.csv"
     f.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
     page = win._tabs.widget(0)
     assert page.findChild(QTableWidget) is not None
     assert win._vbar.iconSize() == QSize(22, 22)
@@ -653,7 +659,7 @@ def test_splash_asset_pixels_and_fallback(qapp, tmp_path, monkeypatch):
     from autoxps.gui import splash as splash_mod
     from autoxps.gui.splash import build_splash_pixmap
 
-    pix = build_splash_pixmap()
+    pix = call(build_splash_pixmap)
     assert (pix.width(), pix.height()) == (640, 400)
     assert not pix.isNull()
     # 像素与资产文件一致（防路径解析退化到兜底）
@@ -665,7 +671,7 @@ def test_splash_asset_pixels_and_fallback(qapp, tmp_path, monkeypatch):
     )
 
     monkeypatch.setattr(splash_mod, "_SPLASH_PNG", tmp_path / "missing.png")
-    fallback = build_splash_pixmap()
+    fallback = call(build_splash_pixmap)
     assert (fallback.width(), fallback.height()) == (640, 400)
 
 
@@ -676,7 +682,7 @@ def test_main_window_layout_constants(qapp, tmp_path):
     win = _window(qapp)
     f = tmp_path / "Co2p_test.csv"
     f.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
 
     assert win._log.maximumHeight() > 110  # 日志随可调分栏扩展
     log_m = win._log.parentWidget().layout().contentsMargins()
@@ -701,26 +707,26 @@ def test_main_window_layout_constants(qapp, tmp_path):
 def test_analysis_paths_direct_calls(qapp):
     """直达调用（绕开 Qt 信号吞异常）：守卫/默认值/标度/状态栏分支。"""
     win = _window(qapp)
-    region = sniff_and_import(DATA / "CoOx.json")[0]
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
     win._current_region = region
     win.canvas.show_region(region)
     refined = _fake_refined(region)
 
     # 越界标签页守卫：直接调用不应异常、不应改当前区域
-    win._on_tab_changed(1)
+    call(win._on_tab_changed, 1)
     assert win._current_region is region
     # 有区域、无分析 → 重画直接返回（不得把 None 喂给 _on_analysis_done）
-    win._redraw_analysis()
+    call(win._redraw_analysis)
     # 标度 = 实测计数最大值
-    assert win._display_scale() == pytest.approx(float(region.counts.max()))
+    assert call(win._display_scale) == pytest.approx(float(region.counts.max()))
     # 无区域 → 1.0
     win._current_region = None
-    assert win._display_scale() == 1.0
+    assert call(win._display_scale) == 1.0
 
     # 状态栏：已加载预测器时显示模型族
     win._current_region = region
     win._predictors = {"co2p": object()}
-    win._update_status()
+    call(win._update_status)
     assert "模型" in win.statusBar().currentMessage()
     win._predictors = {}
 
@@ -732,7 +738,7 @@ def test_analysis_paths_direct_calls(qapp):
         "refined": refined,
     }
     win._current_region = None
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert "先完成一次分析" in win._log.toPlainText()
 
 
@@ -741,12 +747,12 @@ def test_fill_table_dominant_emphasis_and_model_scale(qapp):
     from PySide6.QtGui import QColor
 
     win = _window(qapp)
-    region = sniff_and_import(DATA / "CoOx.json")[0]
-    win.load_file(DATA / "CoOx.json")  # 建立区域标签页（表挂在页上）
+    region = call(sniff_and_import, DATA / "CoOx.json")[0]
+    load(win, DATA / "CoOx.json", 2)  # 建立区域标签页（表挂在页上）
     win._current_region = region
     win.canvas.show_region(region)
     win._view_flags["residual"] = False
-    win._on_analysis_done(
+    call(win._on_analysis_done,
         {
             "phases": ["Co3O4", "Co metal"],
             "fractions": np.array([1.0, 0.0]),
@@ -767,7 +773,7 @@ def test_fill_table_dominant_emphasis_and_model_scale(qapp):
     assert float(np.max(ydata)) == pytest.approx(float(region.counts.max()), rel=0.05)
 
     # model 关、components 开 → 摘要仍显示
-    win._toggle_view("model", False)
+    call(win._toggle_view, "model", False)
     assert not win.canvas._summary_label.isHidden()
 
 
@@ -779,9 +785,9 @@ def test_canvas_analysis_pens_and_overlays(qapp):
     from autoxps.gui.canvas import SpectrumCanvas
     from autoxps.gui.theme import FONT_SIZE
 
-    canvas = SpectrumCanvas()
+    canvas = call(SpectrumCanvas)
     canvas.resize(700, 420)
-    region = XPSRegion(name="t", be=np.linspace(770, 840, 71), counts=np.linspace(10, 100, 71))
+    region = call(XPSRegion, name="t", be=np.linspace(770, 840, 71), counts=np.linspace(10, 100, 71))
     canvas.show_region(region)
 
     grid = np.linspace(770, 840, 71)
@@ -796,17 +802,17 @@ def test_canvas_analysis_pens_and_overlays(qapp):
     assert pens[3] == pytest.approx(1.0)  # 残差
 
     canvas.show_summary("R² = 0.999")
-    canvas._position_summary()
+    call(canvas._position_summary)
     label = canvas._summary_label
     assert label.x() == canvas.width() - label.width() - 14  # 右下 14px 边距
     assert label.y() == canvas.height() - label.height() - 54  # 留出X轴刻度与标签
 
     center = QPointF(canvas._plot.sceneBoundingRect().center())
-    canvas._on_mouse_moved((center,))
+    call(canvas._on_mouse_moved, (center,))
     assert not canvas._cursor_label.isHidden()
     assert (canvas._cursor_label.x(), canvas._cursor_label.y()) == (12, 8)
     assert "BE" in canvas._cursor_label.text()
-    canvas._on_mouse_moved((QPointF(-9999, -9999),))  # 画布外 → 隐藏
+    call(canvas._on_mouse_moved, (QPointF(-9999, -9999),))  # 画布外 → 隐藏
     assert canvas._cursor_label.isHidden()
 
     assert canvas._cursor_proxy.rateLimit == 60
@@ -829,13 +835,13 @@ def test_textbook_identify_panel(qapp, tmp_path):
     c1s = tmp_path / "C1s.csv"
     rows_c = [f"{b:.1f},{c:.0f}" for b, c in zip(be_c, counts_c)]
     c1s.write_text(chr(10).join(rows_c), encoding="utf-8")
-    win.load_file(f)
-    win.load_file(c1s)
+    load(win, f, 1)
+    load(win, c1s, 2)
 
-    win._on_textbook_clicked()
+    call(win._on_textbook_clicked)
     texts = [win._tabs.tabText(i) for i in range(win._tabs.count())]
     assert "元素归属" in texts
-    table = win._identify_table()
+    table = call(win._identify_table)
     assert table.rowCount() == 2  # Cu2p + C1s（俄歇/Survey 不产生报告）
     assert table.item(0, 1).text().startswith("Cu")
     # 仅主峰不能排除缺测 I 的 CuI；沿用实测 z 排序并诚实标缺证据。
@@ -846,7 +852,7 @@ def test_textbook_identify_panel(qapp, tmp_path):
     assert "[归属]" in win._log.toPlainText()
 
     win2 = _window(qapp)
-    win2._on_textbook_clicked()
+    call(win2._on_textbook_clicked)
     assert "先打开数据" in win2._log.toPlainText()
 
 
@@ -860,7 +866,7 @@ def test_about_dialog_contains_authors(qapp, monkeypatch):
         lambda parent, title, text, *a, **k: captured.update(title=title, text=text) or QMessageBox.Ok,
     )
     win = _window(qapp)
-    win._show_about()
+    call(win._show_about)
     assert "苏州国家实验室-分析测试与仪器平台" in captured["text"]
     assert "刘嘉辉" in captured["text"] and "胡云" in captured["text"]
 
@@ -869,14 +875,14 @@ def test_family_of_matches_model_families():
     """区域名 → 模型族：前缀/空格/大小写变体全识别，非 2p 区域返回 None。"""
     from autoxps.ml.families import family_of as _family_of
 
-    assert _family_of("Co2p") == "co2p"
-    assert _family_of("P4·Cu 2p") == "cu2p"
-    assert _family_of("P5·Cu2p") == "cu2p"
-    assert _family_of("Fe 2p Scan") == "fe2p"
-    assert _family_of("Fe2p3") == "fe2p"  # 半谱名（2p3/2）同族
-    assert _family_of("Cu2p3") == "cu2p"
+    assert call(_family_of, "Co2p") == "co2p"
+    assert call(_family_of, "P4·Cu 2p") == "cu2p"
+    assert call(_family_of, "P5·Cu2p") == "cu2p"
+    assert call(_family_of, "Fe 2p Scan") == "fe2p"
+    assert call(_family_of, "Fe2p3") == "fe2p"  # 半谱名（2p3/2）同族
+    assert call(_family_of, "Cu2p3") == "cu2p"
     for name in ("C1s", "O1s", "P4·CuLM2", "XPS Survey", "Zr3d", "Zn2p3", "Zn 2p3"):
-        assert _family_of(name) is None, name
+        assert call(_family_of, name) is None, name
 
 
 def test_analyze_unsupported_region_gives_visible_feedback(qapp):
@@ -885,11 +891,11 @@ def test_analyze_unsupported_region_gives_visible_feedback(qapp):
 
     win = _window(qapp)
     win._regions.append(
-        XPSRegion(name="P13·C1s", be=np.linspace(282.0, 296.0, 200),
+        call(XPSRegion, name="P13·C1s", be=np.linspace(282.0, 296.0, 200),
                   counts=np.ones(200) * 100.0)
     )
     win._current_region = win._regions[0]
-    win._on_analyze_clicked()
+    call(win._on_analyze_clicked)
     msg = win.statusBar().currentMessage()
     assert "相定量" in msg and "化学态归属" in msg
     assert win._worker is None and win._analyze_btn.isEnabled()
@@ -901,30 +907,29 @@ def test_get_predictor_selects_family_and_caches(qapp):
     from autoxps.core.model import XPSRegion
 
     win = _window(qapp)
-    cu = XPSRegion(name="P4·Cu2p", be=np.linspace(925.0, 970.0, 100),
+    cu = call(XPSRegion, name="P4·Cu2p", be=np.linspace(925.0, 970.0, 100),
                    counts=np.ones(100) * 50.0)
-    p1 = win._get_predictor(cu)
+    p1 = call(win._get_predictor, cu)
     assert p1.phases == ["Cu metal", "Cu2O", "CuO"]
-    assert win._get_predictor(cu) is p1  # 缓存命中
-    with pytest.raises(ValueError, match="相定量"):
-        win._get_predictor(XPSRegion(name="C1s", be=np.linspace(282, 296, 10),
-                                     counts=np.ones(10)))
+    assert call(win._get_predictor, cu) is p1  # 缓存命中
+    c1s = call(XPSRegion, name="C1s", be=np.linspace(282, 296, 10), counts=np.ones(10))
+    raises(ValueError, win._get_predictor, c1s, match="相定量")
     win.close()
 
 
 def test_silent_branches_have_statusbar_feedback(qapp):
     """审阅回归：导入失败/无数据提示不得只写日志页（状态栏必须同步）。"""
     win = _window(qapp)
-    win._on_textbook_clicked()
+    call(win._on_textbook_clicked)
     assert "先打开数据" in win.statusBar().currentMessage()
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert "先完成一次分析" in win.statusBar().currentMessage()
     from autoxps.core.model import XPSRegion
 
-    win._regions.append(XPSRegion(name="C1s", be=np.linspace(282, 296, 20),
+    win._regions.append(call(XPSRegion, name="C1s", be=np.linspace(282, 296, 20),
                                   counts=np.ones(20)))
     win._current_region = None
-    win._on_analyze_clicked()
+    call(win._on_analyze_clicked)
     assert "先在左侧选择" in win.statusBar().currentMessage()
     win.close()
 
@@ -941,9 +946,9 @@ def test_usability_multifile_and_remember_dir(qapp, tmp_path, isolated_settings_
     a, b = tmp_path / "a.csv", tmp_path / "b.csv"
     dense(a, 285.0)
     dense(b, 531.0)
-    mw._remember_dir(a)
-    assert Path(mw._last_open_dir()) == tmp_path
-    settings = mw._settings()
+    call(mw._remember_dir, a)
+    assert Path(call(mw._last_open_dir)) == tmp_path
+    settings = call(mw._settings)
     settings.sync()
     assert Path(settings.fileName()) == isolated_settings_file
     assert isolated_settings_file.is_file()
@@ -963,16 +968,16 @@ def test_usability_drop_mime_gate(qapp):
 
     m = QMimeData()
     m.setUrls([QUrl.fromLocalFile("C:/some/data.csv")])
-    assert _has_file_urls(m)
-    assert not _has_file_urls(QMimeData())
-    assert not _has_file_urls(None)
+    assert call(_has_file_urls, m)
+    assert not call(_has_file_urls, QMimeData())
+    assert not call(_has_file_urls, None)
 
 
 def test_usability_export_name_sanitized(qapp):
     from autoxps.gui.main_window import _suggest_export_name
 
-    assert _suggest_export_name(type("R", (), {"name": "P4·Cu 2p"})()) == "P4·Cu 2p_报告.xlsx"
-    ugly = _suggest_export_name(type("R", (), {"name": r'a/b\c:*?"<>|'})())
+    assert call(_suggest_export_name, type("R", (), {"name": "P4·Cu 2p"})()) == "P4·Cu 2p_报告.xlsx"
+    ugly = call(_suggest_export_name, type("R", (), {"name": r'a/b\c:*?"<>|'})())
     assert ugly == "a-b-c-------_报告.xlsx" and not set(r'\/:*?"<>|') & set(ugly)
 
 
@@ -982,9 +987,9 @@ def test_usability_identify_auto_focus_tab(qapp, tmp_path):
     f = tmp_path / "C1s.csv"
     f.write_text("\n".join(f"{be:.2f},{200 * np.exp(-((be - 285.0) / 1.1) ** 2) + 5:.2f}"
                            for be in np.arange(279, 291, 0.2)), encoding="utf-8")
-    win.load_file(f)
+    load(win, f, 1)
     assert "C1s" in win._tabs.tabText(0)
-    win._on_textbook_clicked()
+    call(win._on_textbook_clicked)
     assert win._tabs.tabText(win._tabs.currentIndex()) == "元素归属"
     win.close()
 
@@ -998,7 +1003,7 @@ def test_usability_global_excepthook_reaches_ui(qapp, preserved_entry_globals):
 
     win = _window(qapp)
     entry._WINDOW_REF = weakref.ref(win)
-    entry._install_excepthook()
+    call(entry._install_excepthook)
     try:
         sys.excepthook(ValueError, ValueError("boom"), None)
         assert "[内部错误]" in win.statusBar().currentMessage()
@@ -1030,7 +1035,7 @@ def test_dialogs_and_drop_event_covered(qapp, tmp_path, monkeypatch):
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory",
                         staticmethod(lambda *w, **k: str(tmp_path)))
-    win._open_directory_dialog()
+    call(win._open_directory_dialog)
     assert len(win._regions) == 4  # 通用目录回落（无 VGD → csv 批量）
 
     mime = QMimeData()
@@ -1048,11 +1053,11 @@ def test_identify_rows_readback_and_export_pick(qapp, tmp_path, monkeypatch):
     win = _window(qapp)
     from autoxps.core.model import XPSRegion
 
-    win._regions.append(XPSRegion(name="C1s", be=np.linspace(280, 292, 40),
+    win._regions.append(call(XPSRegion, name="C1s", be=np.linspace(280, 292, 40),
                                   counts=np.exp(-((np.linspace(280, 292, 40) - 285) ** 2) * 2) * 100))
-    win._on_textbook_clicked()
+    call(win._on_textbook_clicked)
     assert win._identify is not None, "化学态归属入口应生成归属表"
-    rows = win._identify_rows()
+    rows = call(win._identify_rows)
     assert rows and rows[0][0] == "C1s" and "C" in rows[0][1]  # 第二列为元素/区域合显
 
     # 无 CNN 分析但有归属也可独立导出，不能被当前相分析守卫拦住。
@@ -1060,7 +1065,7 @@ def test_identify_rows_readback_and_export_pick(qapp, tmp_path, monkeypatch):
     win._last_analysis = None
     target = tmp_path / "identify-only.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     import openpyxl
     wb_identify = openpyxl.load_workbook(target)
     assert "元素归属" in wb_identify.sheetnames
@@ -1074,7 +1079,7 @@ def test_identify_rows_readback_and_export_pick(qapp, tmp_path, monkeypatch):
     target = tmp_path / "r.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *w, **k: (str(target), "")))
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert target.exists()
     import openpyxl
     wb = openpyxl.load_workbook(target)
@@ -1106,12 +1111,12 @@ def test_explicit_batch_analyzes_supported_regions(qapp):
             self.finished.emit()
 
     def mk(name):
-        return XPSRegion(name=name, be=np.linspace(925, 970, 60), counts=np.ones(60) * 10)
+        return call(XPSRegion, name=name, be=np.linspace(925, 970, 60), counts=np.ones(60) * 10)
 
     win = _window(qapp)
     win._regions = [mk("P13·C1s"), mk("P4·Cu2p"), mk("P6·Cu2p")]
     for r in win._regions:
-        win._region_tables.append(win._make_table())
+        win._region_tables.append(call(win._make_table))
     win._current_region = win._regions[0]  # 停在 C1s（用户场景）
 
     orig_worker = __import__("autoxps.gui.main_window", fromlist=["AnalysisWorker"]).AnalysisWorker
@@ -1119,9 +1124,9 @@ def test_explicit_batch_analyzes_supported_regions(qapp):
     mw.AnalysisWorker = StubWorker
     try:
         win._predictors["cu2p"] = object()  # 免真模型加载
-        win._on_analyze_clicked()
+        call(win._on_analyze_clicked)
         assert not win._analyses
-        win._on_batch_clicked()
+        call(win._on_batch_clicked)
     finally:
         mw.AnalysisWorker = orig_worker
 
@@ -1139,7 +1144,7 @@ def test_load_file_skips_junk_metadata_files(qapp, tmp_path):
     win = _window(qapp)
     junk = tmp_path / "._data.csv"
     junk.write_text("garbage", encoding="utf-8")
-    win.load_file(junk)
+    call(win.load_file, junk)
     assert win._regions == []  # 未导入也未报错刷屏
     win.close()
 
@@ -1154,7 +1159,7 @@ def test_icons_pairwise_distinct(qapp):
              "normalize", "range", "shift", "book")
     imgs = {}
     for k in kinds:
-        img = _draw_icon(k, "#1F7AE0").toImage().convertToFormat(QImage.Format_ARGB32)
+        img = call(_draw_icon, k, "#1F7AE0").toImage().convertToFormat(QImage.Format_ARGB32)
         imgs[k] = bytes(img.constBits())
     for i, a in enumerate(kinds):
         for b in kinds[i + 1:]:

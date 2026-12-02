@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from autoxps.knowledge.textbook import DEFAULT_KB, TextbookKB, parse_textbook
+from contracts import call
 
 KB_PATH = Path(__file__).parents[1] / "data" / "knowledge" / "元素XPS知识库.md"
 
@@ -11,7 +12,7 @@ KB_PATH = Path(__file__).parents[1] / "data" / "knowledge" / "元素XPS知识库
 @pytest.fixture(scope="module")
 def kb():
     assert KB_PATH.exists() or DEFAULT_KB.exists()
-    return TextbookKB.load(KB_PATH if KB_PATH.exists() else DEFAULT_KB)
+    return call(TextbookKB.load, KB_PATH if KB_PATH.exists() else DEFAULT_KB)
 
 
 def test_parses_all_elements(kb):
@@ -44,7 +45,7 @@ def test_li_cross_checks(kb):
     assert states["Li"].be == pytest.approx(52.5)
     li2o = states["Li_2O"]
     assert li2o.be == pytest.approx(55.6)
-    o_check = next(c for c in li2o.cross_checks if c.region == "O1s")
+    o_check = call(next, (c for c in li2o.cross_checks if c.region == "O1s"))
     assert o_check.be == pytest.approx(528.5)
     assert o_check.sigma == pytest.approx(0.5)
 
@@ -97,14 +98,14 @@ def test_parse_basic_table_bad_atomic_number():
     """原子序数非数值时安全跳过，z 保持 None。"""
     from autoxps.knowledge.textbook import ElementKB, _parse_basic_table
 
-    element = ElementKB(symbol="Xx", name_zh="试")
+    element = call(ElementKB, symbol="Xx", name_zh="试")
     rows = [
         ["原子序数", "N/A"],
         ["元素谱峰", "Xx1s"],
         ["重合谱峰", ""],
         ["其他注意事项", "测试"],
     ]
-    _parse_basic_table(rows, element)
+    call(_parse_basic_table, rows, element)
     assert element.z is None
     assert element.main_peaks == "Xx1s"
     assert element.notes["其他注意事项"] == "测试"
@@ -118,15 +119,15 @@ def test_column_role_and_table_parsing_kill_batch():
         _parse_state_table,
     )
 
-    assert _column_role("标准偏差/±eV") == "sigma?"
-    assert _column_role("±eV") == "sigma?"
-    assert _column_role("修正俄歇参数α'/eV") == "param"  # 参数判在俄歇之前
-    assert _column_role("Zn LMM动能/eV") == "auger"
-    assert _column_role("其他") == "extra"
+    assert call(_column_role, "标准偏差/±eV") == "sigma?"
+    assert call(_column_role, "±eV") == "sigma?"
+    assert call(_column_role, "修正俄歇参数α'/eV") == "param"  # 参数判在俄歇之前
+    assert call(_column_role, "Zn LMM动能/eV") == "auger"
+    assert call(_column_role, "其他") == "extra"
 
     header = ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV"]
-    el = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table(
+    el = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table,
         [["CuO", "933.57", "0.39"], ["CuBr", "932.27"]], header, el, "Cu2p"
     )
     states = {s.name: s for s in el.tables["Cu2p"]}
@@ -134,24 +135,24 @@ def test_column_role_and_table_parsing_kill_batch():
     assert states["CuBr"].be_sigma is None  # 短行补空
 
     # 无"化学态"表头 → 状态列回退第 0 列
-    el2 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table([["CuO", "933.57"]], ["Phase", "BE/eV"], el2, "Cu2p")
+    el2 = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table, [["CuO", "933.57"]], ["Phase", "BE/eV"], el2, "Cu2p")
     assert el2.tables["Cu2p"][0].name == "CuO"
     # 无"结合能"表头 → BE 列回退第 1 列
-    el3 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table([["CuO", "933.57"]], ["化学态", "E"], el3, "Cu2p")
+    el3 = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table, [["CuO", "933.57"]], ["化学态", "E"], el3, "Cu2p")
     assert el3.tables["Cu2p"][0].be == pytest.approx(933.57)
     # 带有效 BE 的 @ 行：按状态解析、不挂交叉峰
-    el4 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table(
+    el4 = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table,
         [["Cu2O@O1s(528.5±0.5)eV", "932.43", "0.24"]], header, el4, "Cu2p"
     )
     s = el4.tables["Cu2p"][0]
     assert s.be == pytest.approx(932.43)
     assert s.cross_checks == []
     # 多余列有表头但值为空 → 不入 extra
-    el5 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table(
+    el5 = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table,
         [["CuO", "933.57", "0.39", ""]],
         ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV", "备注"],
         el5, "Cu2p",
@@ -165,7 +166,7 @@ def test_element_chinese_name(kb):
 
 def test_cross_check_range_midpoint_exact(kb):
     p2p = {s.name: s for s in kb.elements["P"].tables["P2p"]}
-    o = next(c for c in p2p["PO(C6H5)3"].cross_checks if c.region == "O1s")
+    o = call(next, (c for c in p2p["PO(C6H5)3"].cross_checks if c.region == "O1s"))
     assert o.be == pytest.approx(531.0, abs=0.01)  # 530.9~531.1 → 中点
     assert o.sigma == pytest.approx(0.1, abs=0.01)
 
@@ -174,16 +175,16 @@ def test_textbook_kill_batch_round3():
     """杀灭批第三轮：多余列有值入 extra、三列键值行仍解析。"""
     from autoxps.knowledge.textbook import ElementKB, _parse_basic_table, _parse_state_table
 
-    el = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_state_table(
+    el = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_state_table,
         [["CuO", "933.57", "0.39", "红色"]],
         ["化学态", "Cu2p_3/2 结合能/eV", "标准偏差/±eV", "备注"],
         el, "Cu2p",
     )
     assert el.tables["Cu2p"][0].extra == {"备注": "红色"}
 
-    el2 = ElementKB(symbol="Cu", name_zh="铜", main_peaks="Cu2p")
-    _parse_basic_table([["其他注意事项", "内容", "多余列"]], el2)
+    el2 = call(ElementKB, symbol="Cu", name_zh="铜", main_peaks="Cu2p")
+    call(_parse_basic_table, [["其他注意事项", "内容", "多余列"]], el2)
     assert el2.notes["其他注意事项"] == "内容"
 
 
@@ -191,7 +192,7 @@ def test_textbook_kill_batch_round3():
 def test_parser_ignores_empty_and_invalid_sections(tmp_path, text):
     path = tmp_path / "book.md"
     path.write_text(text, encoding="utf-8")
-    assert parse_textbook(path) == {}
+    assert call(parse_textbook, path) == {}
 
 
 def test_parser_keeps_sections_separate_and_flushes_eof(tmp_path):
@@ -206,7 +207,7 @@ def test_parser_keeps_sections_separate_and_flushes_eof(tmp_path):
         "### Fe2p 化学态\n| 化学态 | 结合能/eV |\n| FeO | 709.5 |",
         encoding="utf-8",
     )
-    elements = parse_textbook(path)
+    elements = call(parse_textbook, path)
     assert set(elements) == {"Cu", "Fe"}
     assert elements["Cu"].z == 29
     assert elements["Cu"].main_peaks == "Cu2p"
@@ -218,6 +219,6 @@ def test_parser_keeps_sections_separate_and_flushes_eof(tmp_path):
 def test_parser_retains_state_table_without_basic_info(tmp_path):
     path = tmp_path / "book.md"
     path.write_text("## 铜 Cu\n### Cu2p 化学态\n| 化学态 | 结合能/eV |\n| CuO | 933.57 |", encoding="utf-8")
-    copper = parse_textbook(path)["Cu"]
+    copper = call(parse_textbook, path)["Cu"]
     assert copper.main_peaks == ""
     assert copper.tables["Cu2p"][0].name == "CuO"

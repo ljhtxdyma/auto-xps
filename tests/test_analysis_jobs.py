@@ -5,25 +5,36 @@ import time
 import numpy as np
 import pytest
 from PySide6.QtCore import QThread
+from shiboken6 import isValid
 from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
+from contracts import call, require
+
+_PENDING = []  # 尚未被测试释放的受控预测器：夹具收尾时统一放行，避免线程留在运行中
 
 
 @pytest.fixture
 def job_window(tmp_path):
     app = QApplication.instance() or QApplication([])
-    win = MainWindow()
+    win = call(MainWindow)
     for name in ("Fe2p", "Cu2p"):
         path = tmp_path / f"{name}.csv"
         np.savetxt(path, np.column_stack((np.arange(705, 710), [1, 2, 4, 2, 1])), delimiter=",")
-        win.load_file(path)
+        call(win.load_file, path)
+    require(len(win._regions) == 2, "夹具导入的两条谱应全部进入工作区")  # 失败由 conftest 在调用阶段以断言报出
     win._tabs.setCurrentIndex(0)
+    _PENDING.clear()
     yield win
+    for predictor in _PENDING:
+        predictor.release.set()
+    _PENDING.clear()
     worker = win._worker
     if worker is not None:
         worker.requestInterruption()
-        worker.wait(5000)
+        if not worker.wait(60000):  # 用例中途失败也不能把运行中的线程留给解释器退出（会直接中止进程）
+            worker.terminate()
+            worker.wait(5000)
     app.processEvents()
     win.close()
 
@@ -44,6 +55,7 @@ class ControlledPredictor:
         self.release = threading.Event()
         self.phase = phase
         self.fail = fail
+        _PENDING.append(self)
 
     def predict(self, region):
         self.started.set()
@@ -60,10 +72,10 @@ def test_background_completion_keeps_source_after_tab_switch(job_window, existin
     other = {"phases": ["copper"], "fractions": np.array([1.0]), "std": np.array([0.03])}
     if existing:
         win._tabs.setCurrentIndex(1)
-        win._on_analysis_done(other)
+        call(win._on_analysis_done, other)
         win._tabs.setCurrentIndex(0)
     predictor = ControlledPredictor()
-    win._start_worker(predictor, a)
+    call(win._start_worker, predictor, a)
     assert predictor.started.wait(2)
     worker = win._worker
     try:
@@ -89,13 +101,14 @@ def test_batch_advances_only_after_thread_finishes_even_on_current_region(job_wi
     first, second = ControlledPredictor("first"), ControlledPredictor("second")
     monkeypatch.setattr(win, "_get_predictor", lambda r: first if r is a else second)
     win._batch_queue = [a, b]
-    win._run_next_batch()
+    call(win._run_next_batch)
     first_worker = win._worker
     try:
         assert first.started.wait(2)
         first.release.set()
         pump_until(second.started.is_set)
-        assert not first_worker.isRunning()
+        # 界面回收线程对象与这里的检查存在竞争：对象已销毁同样说明首个线程已结束。
+        assert not isValid(first_worker) or not first_worker.isRunning()
         second.release.set()
         pump_until(lambda: win._worker is None)
         assert len(win._analyses) == 2
@@ -111,7 +124,7 @@ def test_cancel_discards_running_result_and_remaining_queue(job_window, monkeypa
     predictor = ControlledPredictor()
     monkeypatch.setattr(win, "_get_predictor", lambda r: predictor)
     win._batch_queue = list(win._regions)
-    win._run_next_batch()
+    call(win._run_next_batch)
     try:
         assert predictor.started.wait(2)
         win.cancel_analysis()
@@ -131,7 +144,7 @@ def test_failed_batch_region_does_not_stop_following_region(job_window, monkeypa
     good.release.set()
     monkeypatch.setattr(win, "_get_predictor", lambda r: bad if r is win._regions[0] else good)
     win._batch_queue = list(win._regions)
-    win._run_next_batch()
+    call(win._run_next_batch)
     pump_until(lambda: win._worker is None)
     assert set(win._analyses) == {id(win._regions[1])}
     assert "测试预测失败" in win._log.toPlainText()
@@ -144,7 +157,7 @@ def test_completion_slot_runs_in_gui_thread(job_window):
     threads = []
     original = win._display_analysis
     win._display_analysis = lambda result: (threads.append(QThread.currentThread()), original(result))
-    win._start_worker(predictor, win._regions[0])
+    call(win._start_worker, predictor, win._regions[0])
     pump_until(lambda: win._worker is None)
     assert threads == [QApplication.instance().thread()]
 
@@ -154,11 +167,11 @@ def test_busy_import_is_rejected_and_close_waits_for_safe_completion(job_window,
 
     win = job_window
     predictor = ControlledPredictor()
-    win._start_worker(predictor, win._regions[0])
+    call(win._start_worker, predictor, win._regions[0])
     try:
         assert predictor.started.wait(2)
         win.load_file(tmp_path / "unrelated.csv")
-        win._on_open_session()
+        call(win._on_open_session)
         assert len(win._regions) == 2
         assert "分析进行中" in win.statusBar().currentMessage()
         event = QCloseEvent()
@@ -177,7 +190,7 @@ def test_batch_skips_unavailable_predictor_and_finishes(job_window, monkeypatch)
         raise ValueError("模型缺失")
     monkeypatch.setattr(win, "_get_predictor", unavailable)
     win._batch_queue = list(win._regions)
-    win._run_next_batch()
+    call(win._run_next_batch)
     assert not win._batch_queue and win._worker is None
     assert win._analyze_btn.isEnabled()
     assert "模型缺失" in win._log.toPlainText()
@@ -190,7 +203,7 @@ def test_worker_signal_contract_at_each_stage(job_window, monkeypatch, stage):
     predictor = ControlledPredictor(fail=stage == "failure")
     predictor.release.set()
     region = job_window._regions[0]
-    worker = AnalysisWorker(predictor, region)
+    worker = call(AnalysisWorker, predictor, region)
     checks = iter([stage == "predict_cancel", stage == "refine_cancel"])
     monkeypatch.setattr(worker, "isInterruptionRequested", lambda: next(checks))
     results, failures, progress = [], [], []
@@ -216,11 +229,11 @@ def test_open_session_feedback_and_cancel_preserves_existing_data(job_window, tm
     win = job_window
     target = tmp_path / "session.axp.json"
     if mode == "valid":
-        save_session(target, [str(tmp_path / "Fe2p.csv")])
+        call(save_session, target, [str(tmp_path / "Fe2p.csv")])
     else:
         target.write_text("not json", encoding="utf-8")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("" if mode == "cancel" else str(target), ""))
-    win._on_open_session()
+    call(win._on_open_session)
     if mode == "valid":
         assert "恢复 1/1" in win.statusBar().currentMessage()
         assert len(win._regions) == 1  # 打开会话替换现场；普通打开文件才追加

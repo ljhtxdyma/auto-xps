@@ -13,12 +13,13 @@ from autoxps.core.results import (
 )
 from autoxps.fit.refine import RefineResult
 from autoxps.report.xlsx import export_integrated_report, export_report
+from contracts import call, raises
 
 
 def _case(name="Co2p", diagnostics=None):
     grid = np.array([780., 781., 782., 783., 784.])
-    region = XPSRegion(name, grid, np.array([20., 50., 30., 25., 15.]))
-    refined = RefineResult(
+    region = call(XPSRegion, name, grid, np.array([20., 50., 30., 25., 15.]))
+    refined = call(RefineResult,
         phases=["A", "B"], fractions=np.array([.4, .6]), shift_eV=.1,
         sigma_eV=0., r_squared=1., grid=grid, model_curve=np.array([.4, 1., .6, .5, .3]),
         fraction_basis=RAW_REFERENCE_BASIS, normalization_peak=50., diagnostics=diagnostics,
@@ -30,14 +31,14 @@ def _case(name="Co2p", diagnostics=None):
 
 def _export(path, region, result, integrated):
     if integrated:
-        return export_integrated_report(path, [(region, result)])
+        return call(export_integrated_report, path, [(region, result)])
     cnn = result if result.get("fractions") is not None else None
-    return export_report(path, region, cnn, result.get("refined"))
+    return call(export_report, path, region, cnn, result.get("refined"))
 
 
 def test_exact_fit_diagnostics_are_descriptive_and_undefined_is_not_zero():
-    _, result = _case(diagnostics=FitDiagnostics(2, 0., None, None))
-    note = diagnostics_notes(result["refined"])
+    _, result = _case(diagnostics=call(FitDiagnostics, 2, 0., None, None))
+    note = call(diagnostics_notes, result["refined"])
     assert "实际拟合点数：2" in note
     assert "峰高归一残差 RMSE：0；" in note
     assert "lag-1 相关：未定义" in note and "Durbin–Watson：未定义" in note
@@ -45,12 +46,12 @@ def test_exact_fit_diagnostics_are_descriptive_and_undefined_is_not_zero():
     assert "不是显著性检验或精修置信区间" in note
     assert "重采样可能引入残差自相关" in note
     assert "建议" not in note and "失败" not in note and "拟合不足" not in note
-    assert note in analysis_notes(result)
+    assert note in call(analysis_notes, result)
 
 
 @pytest.mark.parametrize("rmse,lag1,dw", [(.001, .99, .01), (.7, -.9, 3.8), (.1, None, 0.)])
 def test_residual_metrics_do_not_introduce_arbitrary_quality_thresholds(rmse, lag1, dw):
-    note = diagnostics_notes(SimpleNamespace(diagnostics=FitDiagnostics(101, rmse, lag1, dw)))
+    note = call(diagnostics_notes, SimpleNamespace(diagnostics=call(FitDiagnostics, 101, rmse, lag1, dw)))
     assert f"RMSE：{rmse:.6g}" in note and f"Durbin–Watson：{dw:.6g}" in note
     assert "建议" not in note and "失败" not in note and "拟合不足" not in note
     assert note.count("未定义") == (1 if lag1 is None else 0)
@@ -58,8 +59,8 @@ def test_residual_metrics_do_not_introduce_arbitrary_quality_thresholds(rmse, la
 
 @pytest.mark.parametrize("parameter,label", [("sigma_eV", "附加展宽 FWHM"), ("bg0", "常数背景 bg0")])
 def test_zero_broadening_and_background_boundaries_can_be_valid(parameter, label):
-    hit = ParameterBoundHit(parameter, "lower", 0., 0., 2., .0002)
-    note = diagnostics_notes(SimpleNamespace(diagnostics=FitDiagnostics(3, 0., None, None, (hit,))))
+    hit = call(ParameterBoundHit, parameter, "lower", 0., 0., 2., .0002)
+    note = call(diagnostics_notes, SimpleNamespace(diagnostics=call(FitDiagnostics, 3, 0., None, None, (hit,))))
     assert label in note and "接近下限" in note
     assert "值=0，约束=[0, 2]，容差=0.0002" in note
     assert "可为有效解" in note and "本条不代表拟合失败" in note
@@ -71,8 +72,8 @@ def test_zero_broadening_and_background_boundaries_can_be_valid(parameter, label
     ("amplitude", "幅度"), ("bg0", "常数背景 bg0"), ("bg1", "线性背景 bg1"),
 ])
 def test_other_parameter_limits_include_actual_bounds_and_descriptive_review(parameter, label):
-    hit = ParameterBoundHit(parameter, "upper", 7., -7., 7., .0014)
-    note = diagnostics_notes(SimpleNamespace(diagnostics=FitDiagnostics(101, .02, .8, .4, (hit,))))
+    hit = call(ParameterBoundHit, parameter, "upper", 7., -7., 7., .0014)
+    note = call(diagnostics_notes, SimpleNamespace(diagnostics=call(FitDiagnostics, 101, .02, .8, .4, (hit,))))
     assert label in note and "接近上限" in note
     assert "值=7，约束=[-7, 7]，容差=0.0014" in note
     assert "当前能量窗口与模型复核" in note
@@ -84,15 +85,15 @@ def test_historical_result_does_not_infer_diagnostics_from_existing_curves():
     old = vars(result["refined"]).copy()
     old.pop("diagnostics")
     result["refined"] = SimpleNamespace(**old)
-    assert diagnostics_notes(result["refined"]) == "未记录本次诊断；重新分析可生成。"
-    note = analysis_notes(result)
+    assert call(diagnostics_notes, result["refined"]) == "未记录本次诊断；重新分析可生成。"
+    note = call(analysis_notes, result)
     assert "未记录本次诊断" in note
     assert "RMSE" not in note and "Durbin" not in note
 
 
 @pytest.mark.parametrize("integrated", [False, True])
 def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path, integrated):
-    diagnostic = FitDiagnostics(4, .012345678901, .8765432109, .2345678901)
+    diagnostic = call(FitDiagnostics, 4, .012345678901, .8765432109, .2345678901)
     region, result = _case("=1+1", diagnostic)
     result["phases"] = result["refined"].phases = ["Cu metal", "CuO"]
     result["fractions"] = [.9, .1]
@@ -106,7 +107,7 @@ def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path,
         assert values[:2] == (region.name, 4)  # 实际拟合点数，非原始五点。
         assert values[2:5] == pytest.approx((diagnostic.residual_rmse, diagnostic.residual_lag1,
                                            diagnostic.durbin_watson))
-        assert values[5] == analysis_notes(result)
+        assert values[5] == call(analysis_notes, result)
         assert "50%" in values[5] and "R² < 0.95" in values[5] and "Cu LMM" in values[5]
         assert ws["A2"].data_type == "s"  # 诊断新增文本同样关闭公式解释。
         assert ws["A2"].hyperlink is None
@@ -115,7 +116,7 @@ def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path,
 @pytest.mark.parametrize("integrated", [False, True])
 @pytest.mark.parametrize("kind", ["exact", "old", "cnn_only", "raw"])
 def test_excel_undefined_and_unrecorded_values_are_blank(tmp_path, integrated, kind):
-    diagnostic = FitDiagnostics(2, 0., None, None) if kind == "exact" else None
+    diagnostic = call(FitDiagnostics, 2, 0., None, None) if kind == "exact" else None
     region, result = _case(diagnostics=diagnostic)
     if kind in ("cnn_only", "raw"):
         result["refined"] = None
@@ -135,9 +136,9 @@ def test_excel_undefined_and_unrecorded_values_are_blank(tmp_path, integrated, k
 
 @pytest.mark.parametrize("integrated", [False, True])
 def test_refined_only_export_keeps_diagnostics_without_fabricating_cnn(tmp_path, integrated):
-    region, result = _case(diagnostics=FitDiagnostics(2, .1, None, 0.))
+    region, result = _case(diagnostics=call(FitDiagnostics, 2, .1, None, 0.))
     refined_only = {"refined": result["refined"]}
-    assert comparable_fraction_gap(refined_only) is None
+    assert call(comparable_fraction_gap, refined_only) is None
     out = _export(tmp_path / "refined.xlsx", region, refined_only, integrated)
     with closing(openpyxl.load_workbook(out)) as wb:
         note = wb["诊断"].cell(2, 6).value
@@ -152,7 +153,7 @@ def test_refined_only_export_keeps_diagnostics_without_fabricating_cnn(tmp_path,
 
 @pytest.mark.parametrize("integrated", [False, True])
 def test_diagnostic_sheet_name_is_reserved_and_region_data_preserved(tmp_path, integrated):
-    region, result = _case("诊断", FitDiagnostics(4, .1, .5, 1.))
+    region, result = _case("诊断", call(FitDiagnostics, 4, .1, .5, 1.))
     out = _export(tmp_path / "collision.xlsx", region, result, integrated)
     with closing(openpyxl.load_workbook(out)) as wb:
         assert "诊断~2" in wb.sheetnames and "诊断" in wb.sheetnames
@@ -164,12 +165,12 @@ def test_diagnostic_sheet_name_is_reserved_and_region_data_preserved(tmp_path, i
 
 
 def test_same_name_diagnostics_point_to_distinct_data_sheets(tmp_path):
-    first, result = _case("Co2p", FitDiagnostics(4, .1, .5, 1.))
-    second, other = _case("Co2p", FitDiagnostics(4, .2, .4, 1.2))
+    first, result = _case("Co2p", call(FitDiagnostics, 4, .1, .5, 1.))
+    second, other = _case("Co2p", call(FitDiagnostics, 4, .2, .4, 1.2))
     for region in (first, second):
         region.meta["source_path"] = str(tmp_path / "same-multiregion.spe")
     second.counts *= 2
-    out = export_integrated_report(tmp_path / "same.xlsx", [(first, result), (second, other)])
+    out = call(export_integrated_report, tmp_path / "same.xlsx", [(first, result), (second, other)])
     with closing(openpyxl.load_workbook(out)) as wb:
         rows = list(wb["诊断"].values)[1:]
         assert rows[0][0] == rows[1][0] == "Co2p"
@@ -185,6 +186,5 @@ def test_integrated_report_rejects_wrong_format_without_overwriting_file(tmp_pat
     region, result = _case()
     path = tmp_path / ("existing" + suffix)
     path.write_bytes(b"original user data")
-    with pytest.raises(ValueError, match="xlsx"):
-        export_integrated_report(path, [(region, result)])
+    raises(ValueError, export_integrated_report, path, [(region, result)], match="xlsx")
     assert path.read_bytes() == b"original user data"

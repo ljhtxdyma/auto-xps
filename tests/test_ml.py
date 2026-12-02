@@ -12,6 +12,7 @@ from autoxps.ml.dataset import load_splits
 from autoxps.ml.models import RegressionCNN, mc_predict
 from autoxps.ml.train import train
 from autoxps.sim.dataset import generate
+from contracts import call, raises
 
 REFS = Path(__file__).parents[1] / "data" / "references"
 
@@ -19,15 +20,15 @@ REFS = Path(__file__).parents[1] / "data" / "references"
 @pytest.fixture(scope="module")
 def tiny_h5(tmp_path_factory):
     out = tmp_path_factory.mktemp("ds") / "tiny.h5"
-    generate(ReferenceLibrary.load(REFS), n=64, seed=11, out_path=out)
+    call(generate, call(ReferenceLibrary.load, REFS), n=64, seed=11, out_path=out)
     return out
 
 
 def test_model_forward_simplex(tiny_h5):
-    model = RegressionCNN(n_points=701, n_classes=3)
+    model = call(RegressionCNN, n_points=701, n_classes=3)
     x = torch.zeros(4, 1, 701)
     x[:, 0, 350] = 1.0
-    out = model(x)
+    out = call(model, x)
     assert out.shape == (4, 3)
     sums = out.sum(dim=1)
     assert torch.allclose(sums, torch.ones(4), atol=1e-5)
@@ -35,7 +36,7 @@ def test_model_forward_simplex(tiny_h5):
 
 
 def test_load_splits_sizes(tiny_h5):
-    train_ds, val_ds, test_ds = load_splits(tiny_h5, seed=0)
+    train_ds, val_ds, test_ds = call(load_splits, tiny_h5, seed=0)
     assert len(train_ds) == 51  # 80%
     assert len(val_ds) == 6  # 10%
     assert len(test_ds) == 7  # 余数
@@ -45,8 +46,8 @@ def test_load_splits_sizes(tiny_h5):
 
 
 def test_load_splits_default_seed_deterministic(tiny_h5):
-    a = load_splits(tiny_h5)
-    b = load_splits(tiny_h5, seed=0)
+    a = call(load_splits, tiny_h5)
+    b = call(load_splits, tiny_h5, seed=0)
     assert torch.equal(a[0].tensors[0], b[0].tensors[0])
 
 
@@ -57,20 +58,19 @@ def test_load_splits_content_preserved(tiny_h5):
     with h5py.File(tiny_h5) as f:
         all_y = np.asarray(f["y"])
     parts = []
-    for ds in load_splits(tiny_h5, seed=3):
+    for ds in call(load_splits, tiny_h5, seed=3):
         parts.append(ds.tensors[0].squeeze(1).numpy())
     combined = np.concatenate(parts)
     assert sorted(combined.flatten().tolist()) == sorted(all_y.flatten().tolist())
 
 
 def test_load_splits_rejects_bad_frac(tiny_h5):
-    with pytest.raises(ValueError, match="比例"):
-        load_splits(tiny_h5, frac=(0.8, 0.1, 1.1))
+    raises(ValueError, load_splits, tiny_h5, frac=(0.8, 0.1, 1.1), match="比例")
 
 
 def test_load_splits_asymmetric_frac_sizes(tiny_h5):
     """非对称比例的精确尺寸（杀死 frac 下标等价变异）。"""
-    train_ds, val_ds, test_ds = load_splits(tiny_h5, seed=0, frac=(0.8, 0.15, 0.05))
+    train_ds, val_ds, test_ds = call(load_splits, tiny_h5, seed=0, frac=(0.8, 0.15, 0.05))
     assert len(train_ds) == 51
     assert len(val_ds) == 9  # int(64*0.15)
     assert len(test_ds) == 4  # 余数
@@ -81,23 +81,23 @@ def test_train_overfits_single_batch(tiny_h5, tmp_path):
     from autoxps.ml.dataset import load_splits
 
     torch.manual_seed(0)
-    model = RegressionCNN(n_points=701, n_classes=3)
-    train_ds, _, _ = load_splits(tiny_h5, seed=0)
+    model = call(RegressionCNN, n_points=701, n_classes=3)
+    train_ds, _, _ = call(load_splits, tiny_h5, seed=0)
     x, y = train_ds.tensors
     x, y = x[:8], y[:8]
     opt = torch.optim.Adam(model.parameters(), lr=2e-3)
     loss_fn = torch.nn.L1Loss()
     for _ in range(150):
         opt.zero_grad()
-        loss_fn(model(x), y).backward()
+        loss_fn(call(model, x), y).backward()
         opt.step()
-    final = loss_fn(model(x), y).item()
+    final = loss_fn(call(model, x), y).item()
     assert final < 0.05  # 三相 L1 总误差 < 0.05 即明确学到了
 
 
 def test_train_saves_checkpoint_and_log(tiny_h5, tmp_path):
-    model = RegressionCNN(n_points=701, n_classes=3)
-    result = train(
+    model = call(RegressionCNN, n_points=701, n_classes=3)
+    result = call(train,
         model, tiny_h5, epochs=10, batch_size=16, lr=1e-3, out_dir=tmp_path, seed=0
     )
     ckpt = json.loads((tmp_path / "best.json").read_text(encoding="utf-8"))
@@ -108,10 +108,10 @@ def test_train_saves_checkpoint_and_log(tiny_h5, tmp_path):
 
 
 def test_mc_predict_reports_uncertainty(tiny_h5):
-    model = RegressionCNN(n_points=701, n_classes=3, p_dropout=0.5)
+    model = call(RegressionCNN, n_points=701, n_classes=3, p_dropout=0.5)
     model.eval()
     x = torch.rand(3, 1, 701)
-    mean, std = mc_predict(model, x, n=16)
+    mean, std = call(mc_predict, model, x, n=16)
     assert mean.shape == (3, 3) and std.shape == (3, 3)
     assert np.allclose(mean.sum(axis=1), 1.0, atol=1e-4)
     assert (std >= 0).all()
@@ -124,11 +124,10 @@ def test_predict_rejects_non_overlapping_region():
     from autoxps.ml.predict import PhasePredictor
     from autoxps.paths import data_path
 
-    pred = PhasePredictor.load(data_path("models", "co2p"), data_path("references"))
-    c1s = XPSRegion(name="C1s", be=np.linspace(282.0, 296.0, 200),
+    pred = call(PhasePredictor.load, call(data_path, "models", "co2p"), call(data_path, "references"))
+    c1s = call(XPSRegion, name="C1s", be=np.linspace(282.0, 296.0, 200),
                     counts=np.ones(200) * 100.0)
-    with pytest.raises(ValueError, match="不重叠"):
-        pred.predict(c1s)
+    raises(ValueError, pred.predict, c1s, match="不重叠")
 
 
 def test_predict_normalizes_input_and_spectrum(monkeypatch):
@@ -149,10 +148,10 @@ def test_predict_normalizes_input_and_spectrum(monkeypatch):
         return np.full((1, 3), 1/3), np.ones((1, 3))
 
     monkeypatch.setattr(pred_mod, "mc_predict", fake_mc)
-    lib = ReferenceLibrary.load(data_path("references"))
-    pred = PhasePredictor(RegressionCNN(len(lib.grid), 3), lib.phase_names, lib.grid)
+    lib = call(ReferenceLibrary.load, call(data_path, "references"))
+    pred = call(PhasePredictor, call(RegressionCNN, len(lib.grid), 3), lib.phase_names, lib.grid)
     counts = (np.abs(np.sin(np.linspace(0, 3, len(lib.grid)))) * 500.0) + 10.0
-    out = pred.predict(XPSRegion(name="Co2p", be=lib.grid, counts=counts))
+    out = call(pred.predict, call(XPSRegion, name="Co2p", be=lib.grid, counts=counts))
     assert float(np.asarray(captured["x"]).max()) == pytest.approx(1.0)
     assert float(np.max(out["spectrum"])) == pytest.approx(1.0)
     assert out["fractions"].shape == (3,)

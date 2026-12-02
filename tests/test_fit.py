@@ -9,6 +9,7 @@ from autoxps.fit.backgrounds import shirley_background
 from autoxps.fit.refine import RefineResult, refine
 from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.sim.augment import broaden, shift_x
+from contracts import call, raises
 
 REFS = Path(__file__).parents[1] / "data" / "references"
 STEP = 0.1
@@ -16,7 +17,7 @@ STEP = 0.1
 
 @pytest.fixture(scope="module")
 def library():
-    return ReferenceLibrary.load(REFS)
+    return call(ReferenceLibrary.load, REFS)
 
 
 def test_shirley_flat_plus_tail():
@@ -24,7 +25,7 @@ def test_shirley_flat_plus_tail():
     y = np.ones(701) * 0.2
     y[300:320] += 5.0
     y[330:701] += 1.5  # 高 BE 侧损失平台
-    bg = shirley_background(y, STEP)
+    bg = call(shirley_background, y, STEP)
     assert bg[0] == pytest.approx(0.2, abs=0.05)  # 左端贴原始底
     assert bg[-1] == pytest.approx(1.7, abs=0.15)  # 右端到平台
     assert bg[250] < bg[500]  # 主峰后抬升
@@ -36,10 +37,10 @@ def test_refine_recovers_known_mixture(library):
     matrix = matrix / matrix.max(axis=1, keepdims=True)
     truth = np.array([0.2, 0.5, 0.3])
     clean = matrix.T @ truth
-    clean = shift_x(broaden(clean, STEP, 0.6), 1.2, STEP)  # 已知漂移+展宽
+    clean = call(shift_x, call(broaden, clean, STEP, 0.6), 1.2, STEP)  # 已知漂移+展宽
     y = clean + 0.05 + 0.03 * np.linspace(0, 1, 701)  # 底与线性
-    region = XPSRegion(name="synthetic", be=grid, counts=y * 1000.0)
-    result = refine(region, library)
+    region = call(XPSRegion, name="synthetic", be=grid, counts=y * 1000.0)
+    result = call(refine, region, library)
     assert result is not None
     raw_truth = truth / library.matrix().max(axis=1)
     raw_truth /= raw_truth.sum()
@@ -53,8 +54,8 @@ def test_refine_with_initial_guess(library):
     matrix = library.matrix()
     matrix = matrix / matrix.max(axis=1, keepdims=True)
     truth = np.array([0.7, 0.1, 0.2])
-    region = XPSRegion(name="s2", be=grid, counts=(matrix.T @ truth) * 500)
-    result = refine(region, library, init_fractions=np.array([0.5, 0.2, 0.3]))
+    region = call(XPSRegion, name="s2", be=grid, counts=(matrix.T @ truth) * 500)
+    result = call(refine, region, library, init_fractions=np.array([0.5, 0.2, 0.3]))
     assert result is not None
     raw_truth = truth / library.matrix().max(axis=1)
     raw_truth /= raw_truth.sum()
@@ -63,19 +64,18 @@ def test_refine_with_initial_guess(library):
 
 def test_refine_rejects_flat_region(library):
     grid = library.grid
-    flat = XPSRegion(name="flat", be=grid, counts=np.full(701, 100.0))
-    with pytest.raises(ValueError, match="平坦"):
-        refine(flat, library)
+    flat = call(XPSRegion, name="flat", be=grid, counts=np.full(701, 100.0))
+    raises(ValueError, refine, flat, library, match="平坦")
 
 
 def test_refine_result_is_simple_dictable(library):
     """RefineResult 的关键字段可直接用于 GUI/报告。"""
     matrix = library.matrix()
     matrix = matrix / matrix.max(axis=1, keepdims=True)
-    region = XPSRegion(
+    region = call(XPSRegion,
         name="s3", be=library.grid, counts=(matrix.T @ [0.3, 0.4, 0.3]) * 300
     )
-    r = refine(region, library)
+    r = call(refine, region, library)
     assert isinstance(r, RefineResult)
     assert set(r.phases) == set(library.phase_names)
     assert abs(r.fractions.sum() - 1.0) < 1e-6
@@ -89,8 +89,8 @@ def test_refine_masks_uncovered_window(library):
     truth = np.array([0.3, 0.4, 0.3])
     full = matrix.T @ truth
     be_narrow = grid[:500]  # 只覆盖前 500 点
-    region = XPSRegion(name="narrow", be=be_narrow, counts=full[:500] * 100)
-    result = refine(region, library)
+    region = call(XPSRegion, name="narrow", be=be_narrow, counts=full[:500] * 100)
+    result = call(refine, region, library)
     assert result is not None
     raw_truth = truth / library.matrix().max(axis=1)
     raw_truth /= raw_truth.sum()
@@ -100,8 +100,115 @@ def test_refine_masks_uncovered_window(library):
 
 def test_refine_rejects_tiny_overlap(library):
     grid = library.grid
-    region = XPSRegion(
+    region = call(XPSRegion,
         name="tiny", be=grid[:30], counts=np.abs(np.random.default_rng(1).normal(10, 1, 30))
     )
-    with pytest.raises(ValueError, match="重叠"):
-        refine(region, library)
+    raises(ValueError, refine, region, library, match="重叠")
+
+
+def mixture(library, weights=(0.3, 0.4, 0.3)):
+    """按权重混合峰归一参考谱，返回落在参考网格上的合成谱。"""
+    matrix = library.matrix() / library.matrix().max(axis=1, keepdims=True)
+    return matrix.T @ np.asarray(weights)
+
+
+@pytest.mark.parametrize("points,accepted", [(50, True), (49, False)])
+def test_overlap_of_fifty_grid_points_is_the_minimum(library, points, accepted):
+    grid = library.grid
+    full = mixture(library)
+    start = 200
+    region = call(XPSRegion, name=f"overlap{points}", be=grid[start:start + points],
+                       counts=full[start:start + points] * 100)
+    if accepted:
+        result = call(refine, region, library)
+        assert result is not None, "恰好 50 个重叠网格点应允许精修"
+        assert result.diagnostics.n_points == points  # 两端实测点所在网格点都计入窗口
+    else:
+        raises(ValueError, refine, region, library, match="重叠")
+
+
+@pytest.mark.parametrize("limit", [1.0, 0.5])
+def test_any_positive_finite_shift_limit_is_accepted(library, limit):
+    grid = library.grid
+    region = call(XPSRegion, name="limit", be=grid, counts=mixture(library) * 300)
+    assert call(refine, region, library, max_shift=limit) is not None
+
+
+@pytest.mark.parametrize("limit", [0, -1., np.nan, np.inf])
+def test_shift_limit_must_be_a_finite_positive_number(library, limit):
+    grid = library.grid
+    region = call(XPSRegion, name="limit", be=grid, counts=mixture(library) * 300)
+    raises(ValueError, refine, region, library, max_shift=limit, match="漂移")
+
+
+def test_model_curve_is_the_phase_sum_plus_a_linear_background_consistent_with_r_squared(library):
+    """全网格模型 = Σ 逐相曲线 + 线性本底，并与残差统计同源；合成谱带明显线性本底，
+    本底斜率项的符号错误只有在这种谱上才查得出。"""
+    grid = library.grid
+    y = mixture(library, (0.2, 0.5, 0.3)) + 0.05 + 0.08 * np.linspace(0, 1, len(grid))
+    region = call(XPSRegion, name="sloped", be=grid, counts=y * 1000.0)
+    result = call(refine, region, library)
+    assert result is not None, "带线性本底的合成谱应能精修"
+    xn = np.linspace(0.0, 1.0, len(grid))
+    background = result.model_curve - sum(curve for _, curve in result.phase_curves)
+    slope, intercept = np.polyfit(xn, background, 1)
+    assert abs(slope) > 0.01, "合成谱带线性本底，拟合本底的斜率不应为 0"
+    np.testing.assert_allclose(background, intercept + slope * xn, atol=1e-9)
+    observed = region.resample_onto(grid).counts / result.normalization_peak
+    mask = (grid >= region.be[0]) & (grid <= region.be[-1])
+    residual = (result.model_curve - observed)[mask]
+    total = float(np.sum((observed[mask] - observed[mask].mean()) ** 2))
+    assert result.r_squared == pytest.approx(1.0 - float(np.sum(residual ** 2)) / total, abs=1e-9)
+    assert result.diagnostics.n_points == int(mask.sum())
+    assert result.diagnostics.residual_rmse == pytest.approx(np.sqrt(np.mean(residual ** 2)), abs=1e-12)
+
+
+def test_flatness_is_relative_to_the_peak_with_a_floor_of_one_count(library):
+    """峰高 100 的谱起伏 0.5e-7（小于 1e-9×100）算平坦；峰高 1.5 的谱起伏 1.7e-9
+    （介于 1e-9×1.5 与 1e-9×2 之间）不算平坦——下限只取 1.0。"""
+    grid = library.grid
+    scaled = np.full(len(grid), 100.0)
+    scaled[300] += 0.5e-7
+    raises(ValueError, refine, call(XPSRegion, name="relatively flat", be=grid, counts=scaled), library, match="平坦")
+    small = np.full(len(grid), 1.5)
+    small[300] += 1.7e-9
+    call(refine, call(XPSRegion, name="not flat", be=grid, counts=small), library)  # 契约：不抛异常
+
+
+def test_spectrum_flat_on_the_reference_grid_is_rejected(library):
+    """原始点不平（网格外两端为 0），但落在参考网格上恒定：同样拒绝。"""
+    grid = library.grid
+    be = np.array([grid[0] - STEP, grid[0], grid[-1], grid[-1] + STEP])
+    region = call(XPSRegion, name="flat on grid", be=be, counts=np.array([0.0, 5.0, 5.0, 0.0]))
+    raises(ValueError, refine, region, library, match="平坦")
+
+
+def test_constant_window_has_zero_total_sum_and_reports_zero_r_squared(library):
+    """窗口内恒定（总平方和为 0）时 R² 记 0；网格外的点让原始谱不至于被判为平坦。"""
+    grid = library.grid
+    be = np.sort(np.append(grid[:601], grid[100] + STEP / 2))
+    counts = np.full(len(be), 5.0)
+    counts[np.searchsorted(be, grid[100] + STEP / 2)] = 9.0  # 不在网格上的尖点，插值后看不见
+    region = call(XPSRegion, name="constant window", be=be, counts=counts)
+    result = call(refine, region, library)
+    assert result is not None and result.r_squared == 0.0
+
+
+def test_optimizer_box_is_bounded_and_the_last_fraction_is_implicit():
+    """优化参数的上下限是模型的一部分：漂移 ±max_shift、FWHM 0–2 eV、幅度 0.2–2、本底 0–0.4 与 ±0.1；
+    最后一相的分数由其余相推出。"""
+    from autoxps.fit.refine import _build_params
+
+    params = call(_build_params, 3, None, 3.0)
+    assert {name: (parameter.min, parameter.max) for name, parameter in params.items() if name != "f_last"} == {
+        "shift_eV": (-3.0, 3.0), "sigma_eV": (0.0, 2.0), "amplitude": (0.2, 2.0),
+        "bg0": (0.0, 0.4), "bg1": (-0.1, 0.1), "f0": (0.0, 1.0), "f1": (0.0, 1.0)}
+    assert [params[name].value for name in ("shift_eV", "sigma_eV", "amplitude", "bg0", "bg1")] == [
+        0.0, 0.3, 1.0, 0.05, 0.0]
+    assert params["f0"].value == params["f1"].value == pytest.approx(1 / 3)
+    assert params["f_last"].value == pytest.approx(1 / 3)
+    params["f0"].set(value=0.6)
+    params["f1"].set(value=0.3)
+    assert params["f_last"].value == pytest.approx(0.1)
+    single = call(_build_params, 1, None, 1.0)
+    assert single["f_last"].value == 1.0 and "f0" not in single  # 单相时最后一相就是全部

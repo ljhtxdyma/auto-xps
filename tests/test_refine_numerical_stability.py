@@ -14,6 +14,7 @@ from autoxps.core.importers import sniff_and_import
 from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.knowledge.library import ReferenceLibrary
+from contracts import call
 
 refiner = importlib.import_module("autoxps.fit.refine")
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,12 +25,12 @@ def measured_case(case_id):
     provenance = json.loads((FIXTURES / "provenance.json").read_text(encoding="utf-8"))
     seed = provenance["cnn_initializations"][case_id]
     if case_id == "reference/Cu2p/Cu2O":
-        library = ReferenceLibrary.load(ROOT / "data/references-cu2p")
-        region = sniff_and_import(ROOT / "data/references-cu2p/Cu2p_Cu2O.txt")[0]
+        library = call(ReferenceLibrary.load, ROOT / "data/references-cu2p")
+        region = call(sniff_and_import, ROOT / "data/references-cu2p/Cu2p_Cu2O.txt")[0]
     else:
-        library = ReferenceLibrary.load(ROOT / "data/references")
+        library = call(ReferenceLibrary.load, ROOT / "data/references")
         with np.load(FIXTURES / "co3o4-window.npz", allow_pickle=False) as data:
-            region = XPSRegion("Co3O4", data["be"].copy(), data["counts"].copy())
+            region = call(XPSRegion, "Co3O4", data["be"].copy(), data["counts"].copy())
     assert library.phase_names == seed["phases"]
     return region, library, np.array(seed["fractions"])
 
@@ -99,9 +100,9 @@ def test_ordinary_scale_keeps_direct_precision_in_both_directions(case_id, monke
     monkeypatch.setattr(refiner, "_reweight_fractions", unexpected_log_fallback)
     forward = weights * peaks
     inverse = weights / peaks
-    np.testing.assert_array_equal(refiner._initial_peak_fractions(weights, peaks, 3.),
+    np.testing.assert_array_equal(call(refiner._initial_peak_fractions, weights, peaks, 3.),
                                   forward / forward.sum())
-    np.testing.assert_array_equal(refiner._raw_reference_fractions(weights, peaks),
+    np.testing.assert_array_equal(call(refiner._raw_reference_fractions, weights, peaks),
                                   inverse / inverse.sum())
 
 
@@ -127,8 +128,8 @@ def test_extreme_intermediate_values_use_stable_fallback(inverse, weights, peaks
 
     monkeypatch.setattr(refiner, "_reweight_fractions", capture)
     weights, peaks = np.array(weights), np.array(peaks)
-    actual = (refiner._raw_reference_fractions(weights, peaks) if inverse
-              else refiner._initial_peak_fractions(weights, peaks, 3.))
+    actual = (call(refiner._raw_reference_fractions, weights, peaks) if inverse
+              else call(refiner._initial_peak_fractions, weights, peaks, 3.))
     assert len(calls) == 1
     assert np.isfinite(actual).all() and actual.sum() == pytest.approx(1.)
     np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=0)

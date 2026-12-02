@@ -13,6 +13,7 @@ from autoxps import runtime_probe
 from autoxps.core.context import sample_key
 from autoxps.core.importers import sniff_and_import
 from autoxps.core.model import XPSRegion
+from contracts import call, raises
 
 FIXTURES = Path(__file__).resolve().parent / "data/thermo_identify"
 
@@ -31,7 +32,7 @@ def _check_refinement(refined):
 
 
 def test_probe_emits_raw_basis_and_unchanged_fwhm_legacy_alias():
-    values = _check_refinement(_valid_refinement())
+    values = call(_check_refinement, _valid_refinement())
     assert values["fraction_basis"] == "raw_reference"
     assert values["fwhm_eV"] == values["legacy_sigma_eV"] == 0.3
     assert values["r_squared"] == 1.0
@@ -44,8 +45,7 @@ def test_probe_refuses_legacy_missing_or_unknown_fraction_basis(basis):
         del refined.fraction_basis
     else:
         refined.fraction_basis = basis
-    with pytest.raises(ValueError, match="基准"):
-        _check_refinement(refined)
+    raises(ValueError, _check_refinement, refined, match="基准")
 
 
 @pytest.mark.parametrize("change", [
@@ -56,16 +56,14 @@ def test_probe_refuses_legacy_missing_or_unknown_fraction_basis(basis):
 def test_probe_refuses_nonfinite_or_reinterpreted_width(change):
     refined = _valid_refinement()
     refined.__dict__.update(change)
-    with pytest.raises(ValueError, match="展宽|FWHM"):
-        _check_refinement(refined)
+    raises(ValueError, _check_refinement, refined, match="展宽|FWHM")
 
 
 @pytest.mark.parametrize("field", ["fwhm_eV", "sigma_eV"])
 def test_probe_refuses_missing_width_fields(field):
     refined = _valid_refinement()
     delattr(refined, field)
-    with pytest.raises(ValueError, match="展宽"):
-        _check_refinement(refined)
+    raises(ValueError, _check_refinement, refined, match="展宽")
 
 
 def test_private_thermo_manifest_is_complete_and_matches_every_file():
@@ -92,7 +90,7 @@ def test_private_thermo_manifest_is_complete_and_matches_every_file():
 def test_relocated_private_thermo_import_retains_position_and_sample_identity(tmp_path):
     relocated = tmp_path / "different workspace" / "thermo spectra"
     shutil.copytree(FIXTURES, relocated)
-    regions = sniff_and_import(relocated)
+    regions = call(sniff_and_import, relocated)
     assert len(regions) == 38
     assert Counter(r.name.split("·", 1)[0] for r in regions) == {
         "P4": 8, "P5": 6, "P6": 7, "P7": 6, "P8": 8, "P13": 3,
@@ -101,7 +99,7 @@ def test_relocated_private_thermo_import_retains_position_and_sample_identity(tm
     groups = {}
     for region in regions:
         position = region.name.split("·", 1)[0]
-        groups.setdefault(position, set()).add(sample_key(region))
+        groups.setdefault(position, set()).add(call(sample_key, region))
         assert Path(region.meta["source_path"]).is_relative_to(relocated)
         assert Path(region.meta["import_source"]) == relocated
     assert all(len(keys) == 1 for keys in groups.values())

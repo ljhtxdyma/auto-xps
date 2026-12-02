@@ -4,16 +4,18 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
+from contracts import call, require
 
 
 @pytest.fixture
 def window(tmp_path):
     app = QApplication.instance() or QApplication([])
-    win = MainWindow()
+    win = call(MainWindow)
     for name, center in (("Co2p", 780), ("C1s", 285)):
         path = tmp_path / f"{name}.csv"
         np.savetxt(path, [[center-1, 10], [center, 20], [center+1, 10]], delimiter=",")
-        win.load_file(path)
+        call(win.load_file, path)
+    require(len(win._regions) == 2, "夹具导入的两条谱应全部进入工作区")  # 失败由 conftest 在调用阶段以断言报出
     yield win
     win._worker = None
     win.close()
@@ -34,7 +36,7 @@ def test_sections_remain_reachable_without_long_tab_bar(window):
     win._section_buttons["results"].click()
     assert win._tabs.currentIndex() == 0
     assert win._section_buttons["results"].isChecked()
-    win._select_region(-1)
+    call(win._select_region, -1)
     assert win._tabs.currentIndex() == 0
 
 
@@ -63,25 +65,25 @@ def test_explicit_batch_button_and_cancel_control(window, monkeypatch):
             pass
     worker = Worker()
     win._worker = worker
-    win._set_busy(True)
+    call(win._set_busy, True)
     assert not win._analyze_btn.isEnabled() and not win._batch_btn.isEnabled()
     assert win._cancel_btn.isEnabled() and not win._progress.isHidden()
-    win._on_batch_clicked()
+    call(win._on_batch_clicked)
     assert len(launches) == 1
     win._cancel_btn.click()
     assert worker.interrupted and not win._cancel_btn.isEnabled()
     assert not win._batch_queue
-    win._on_analysis_finished()
+    call(win._on_analysis_finished)
     assert win._progress.isHidden() and win._analyze_btn.isEnabled()
 
 
 def test_empty_workspace_and_no_supported_batch():
     app = QApplication.instance() or QApplication([])
-    win = MainWindow()
+    win = call(MainWindow)
     try:
-        win._on_batch_clicked()
+        call(win._on_batch_clicked)
         assert "没有支持" in win.statusBar().currentMessage()
-        win._show_section("results")
+        call(win._show_section, "results")
         hint = win.canvas._empty_hint.pos()
         assert hint.x() == .5 and hint.y() == .5
         x, y = win.canvas._plot.viewRange()
@@ -93,15 +95,15 @@ def test_empty_workspace_and_no_supported_batch():
 
 def test_region_change_hides_stale_cursor(window):
     canvas = window.canvas
-    canvas._set_crosshair_visible(True)
-    window._select_region(0)
+    call(canvas._set_crosshair_visible, True)
+    call(window._select_region, 0)
     assert canvas._cursor_label.isHidden()
     assert not canvas._vline.isVisible()
 
 
 def test_background_result_preserves_log_context(window):
-    window._show_section("log")
-    window._on_analysis_done({"phases": ["A"], "fractions": np.array([1.]), "std": np.array([.1])})
+    call(window._show_section, "log")
+    call(window._on_analysis_done, {"phases": ["A"], "fractions": np.array([1.]), "std": np.array([.1])})
     assert "处理记录" in window._result_note.text()
     assert window._section_buttons["log"].isChecked()
 
@@ -109,16 +111,16 @@ def test_background_result_preserves_log_context(window):
 def test_export_cancel_and_failure_preserve_result(window, monkeypatch, tmp_path):
     from PySide6.QtWidgets import QFileDialog
     result = {"phases": ["A"], "fractions": np.array([1.]), "std": np.array([.1])}
-    window._on_analysis_done(result)
+    call(window._on_analysis_done, result)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: ("", ""))
-    window._on_export_clicked()
+    call(window._on_export_clicked)
     assert window._last_analysis is result
     target = tmp_path / "unwritable.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
     def denied(path):
         raise PermissionError("文件已被占用")
     monkeypatch.setattr(window, "_export_workbook", denied)
-    window._on_export_clicked()
+    call(window._on_export_clicked)
     assert "文件已被占用" in window.statusBar().currentMessage()
     assert window._last_analysis is result
     assert not target.exists()
@@ -128,14 +130,14 @@ def test_identify_short_source_keeps_full_source_across_restore(window):
     from autoxps.gui.main_window import _identify_cell
     from autoxps.gui.workspace import _restore_identification
     source = r"E:\deep\experiment\sample.vms · Cu2p"
-    table = window._identify_table()
+    table = call(window._identify_table)
     table.setRowCount(1)
-    table.setItem(0, 0, _identify_cell(source, 0))
+    table.setItem(0, 0, call(_identify_cell, source, 0))
     assert table.item(0, 0).text() == "sample.vms · Cu2p"
     assert table.item(0, 0).toolTip() == source
-    rows = window._identify_rows()
+    rows = call(window._identify_rows)
     assert rows[0][0] == source
-    _restore_identification(window, rows)
+    call(_restore_identification, window, rows)
     assert table.item(0, 0).text() == "sample.vms · Cu2p"
-    assert window._identify_rows()[0][0] == source
+    assert call(window._identify_rows)[0][0] == source
     assert window._tabs.minimumHeight() >= 190

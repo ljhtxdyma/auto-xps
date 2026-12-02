@@ -12,6 +12,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import autoxps._prelude  # noqa: F401,E402
 
+# 契约包装的阶段钩子（夹具阶段的契约失败延后到调用阶段报出），见 contracts.py。
+pytest_plugins = ["contracts"]
+
 
 @pytest.fixture(autouse=True)
 def isolated_settings_file(tmp_path, monkeypatch):

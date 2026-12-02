@@ -6,17 +6,19 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
+from contracts import call, require
 
 
 @pytest.fixture
 def navigation_window(tmp_path):
     app = QApplication.instance() or QApplication([])
-    win = MainWindow()
+    win = call(MainWindow)
     for name, start in (("Fe2p", 705), ("Cu2p", 930)):
         path = tmp_path / f"{name}.csv"
         np.savetxt(path, np.column_stack((np.arange(start, start + 5), [1, 2, 4, 2, 1])),
                    delimiter=",")
-        win.load_file(path)
+        call(win.load_file, path)
+    require(len(win._regions) == 2, "夹具导入的两条谱应全部进入工作区")  # 失败由 conftest 在调用阶段以断言报出
     win._tabs.setCurrentIndex(0)
     yield win
     win.close()
@@ -37,14 +39,14 @@ def test_redraw_requires_a_selected_region_and_its_result(navigation_window, mon
         win._last_analysis = None
     displayed = []
     monkeypatch.setattr(win, "_display_analysis", displayed.append)
-    win._redraw_analysis()
+    call(win._redraw_analysis)
     assert displayed == []
 
 
 def test_switch_to_unanalyzed_region_does_not_copy_result(navigation_window, monkeypatch, tmp_path):
     win = navigation_window
     iron = result_for("iron-only-phase")
-    win._on_analysis_done(iron)
+    call(win._on_analysis_done, iron)
     win.canvas.show_analysis([], model=(win._current_region.be, win._current_region.counts))
     win.canvas.show_summary("Fe2p lmfit R²=0.99")
     registered = dict(win._analyses)
@@ -63,7 +65,7 @@ def test_switch_to_unanalyzed_region_does_not_copy_result(navigation_window, mon
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "all.xlsx"), ""))
     monkeypatch.setattr(xlsx, "export_report", lambda path, region, cnn, refined, **kw:
                         exported.append((region, cnn)) or path)
-    win._on_export_clicked()
+    call(win._on_export_clicked)
     assert exported[0][0] is win._regions[0]
     assert exported[0][1]["phases"] == ["iron-only-phase"]
     assert win._last_analysis is None  # 全工作区报告不会把已有结果移植到当前未分析谱
@@ -74,9 +76,9 @@ def test_switch_restores_each_regions_result_and_export(navigation_window, monke
 
     win = navigation_window
     iron, copper = result_for("iron-only-phase"), result_for("copper-only-phase")
-    win._on_analysis_done(iron)
+    call(win._on_analysis_done, iron)
     win._tabs.setCurrentIndex(1)
-    win._on_analysis_done(copper)
+    call(win._on_analysis_done, copper)
 
     for index, result in ((0, iron), (1, copper), (0, iron)):
         win._tabs.setCurrentIndex(index)
@@ -92,7 +94,7 @@ def test_switch_restores_each_regions_result_and_export(navigation_window, monke
         return Path(path)
 
     monkeypatch.setattr(xlsx, "export_integrated_report", capture_export)
-    win._export_workbook(tmp_path / "report.xlsx")
+    call(win._export_workbook, tmp_path / "report.xlsx")
     assert len(exported) == 2
     assert exported[0][0] is win._regions[0] and exported[0][1] is iron
     assert exported[1][0] is win._regions[1] and exported[1][1] is copper
@@ -102,13 +104,13 @@ def test_switch_restores_each_regions_result_and_export(navigation_window, monke
 def test_display_redraw_does_not_register_result_or_advance_batch(navigation_window, monkeypatch, view):
     win = navigation_window
     iron = result_for("iron-only-phase")
-    win._on_analysis_done(iron)
+    call(win._on_analysis_done, iron)
     win._batch_region = win._regions[1]
     win._batch_queue = [win._regions[0]]
     advanced = []
     monkeypatch.setattr(win, "_run_next_batch", lambda: advanced.append(True))
 
-    win._toggle_view(view, True)
+    call(win._toggle_view, view, True)
 
     assert not advanced
     assert list(win._analyses) == [id(win._regions[0])]

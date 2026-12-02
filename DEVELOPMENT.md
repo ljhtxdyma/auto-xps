@@ -60,6 +60,8 @@ git push -u origin HEAD
 
 测试为各用例使用隔离 INI 并恢复全局异常钩子。手动 GUI 探针应将 `AUTOXPS_SETTINGS_FILE` 设为 `build` 下的绝对路径；不要清空真实用户设置来制造测试初态。可选变异测试必须在隔离副本运行，收集错误、空套件或超时不算成功检出变异。变异体数量随源码增长（2026-12-02 按当日源码实测 `src/` 共 3171 个，每个都跑全量测试、本机约 3 分钟），全量约 150 小时，且引擎在第一个非断言失败处即中止；因此按改动模块运行 `python scripts/run_mutation_subset.py <模块路径>` 并保存其输出，不得把子集结果表述为全量变异通过。
 
+变异引擎只把用例调用阶段的 `AssertionError` 计为检出。被测代码抛出的其他异常不计检出，还会按基础设施错误中止整个运行；`with pytest.raises(...)` 的“未抛出”同样不计检出。因此测试对生产代码的直接调用写成契约（`tests/contracts.py`）：`call(function, *args)` 约定不抛异常，`raises(ValueError, function, *args, match=...)` 约定抛出异常并代替 `with pytest.raises`，`require(condition, message)` 断言界面动作已生效（界面多把失败转成状态栏提示而不抛异常）。测试函数和测试方法、夹具、辅助函数和直接调用的嵌套函数里，对 `autoxps` 函数与类的调用、对生产类名的调用（`ReferenceLibrary.load(...)`）、对生产对象私有方法的调用（`win._on_export_clicked()`）都写成 `call(...)`；按条件查找写成 `call(next, (r for r in items if ...))`，读取变异后可能缺失的结果键、下标或属性写成 `call(getitem, result, "fractions")` 或 `call(getattr, predictor, "library")`。`call(...)` 的参数里的生产调用同样写成契约（`call(f, call(g, x))`），参数在用例的调用阶段求值，那里的异常同样会漏出。`with pytest.raises(...)` 块和带 `except` 的 `try` 块里的调用不改写，那里的异常本是预期；传给 `raises` 的 `lambda` 和嵌套函数是被测对象，改写会把预期异常变成断言失败，也不改写。夹具中的契约失败会延后到用例调用阶段以断言报出；失败的 `call` 在夹具中返回一个占位值，作用域夹具把它交给后续用例时，对它的任何使用也都是断言失败，夹具随后的代码不得依赖这次调用的结果。
+
 ## 目录与数据边界
 
 | 目录 | 职责与维护要求 |

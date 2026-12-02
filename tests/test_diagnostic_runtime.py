@@ -8,19 +8,20 @@ import pytest
 from autoxps.core.fit_diagnostics import FitDiagnostics
 from autoxps.core.model import XPSRegion
 from autoxps.runtime_probe import _check_diagnostics
+from contracts import call, raises
 
 
 def _case():
-    region = XPSRegion("probe", np.arange(3.), np.array([2., 4., 3.]))
+    region = call(XPSRegion, "probe", np.arange(3.), np.array([2., 4., 3.]))
     fitted = SimpleNamespace(grid=np.arange(-1., 4.), normalization_peak=4.,
                              model_curve=np.array([99., .6, .8, .8, 99.]),
-                             diagnostics=FitDiagnostics(3, np.sqrt(.0175), -1., .1525 / .0525))
+                             diagnostics=call(FitDiagnostics, 3, np.sqrt(.0175), -1., .1525 / .0525))
     return fitted, region
 
 
 def test_packaged_probe_checks_measured_window_and_records_diagnostics():
     fitted, region = _case()
-    record = _check_diagnostics(fitted, region)
+    record = call(_check_diagnostics, fitted, region)
     assert record["n_points"] == 3
     assert record["residual_rmse"] == pytest.approx(np.sqrt(.0175))
     assert record["version"] == 1
@@ -33,19 +34,17 @@ def test_packaged_probe_checks_measured_window_and_records_diagnostics():
 def test_packaged_probe_rejects_missing_or_inconsistent_metrics(field, value):
     fitted, region = _case()
     fitted.diagnostics = replace(fitted.diagnostics, **{field: value})
-    with pytest.raises(ValueError):
-        _check_diagnostics(fitted, region)
+    raises(ValueError, _check_diagnostics, fitted, region)
 
 
 def test_packaged_probe_cannot_accept_an_old_result_without_diagnostics():
     fitted, region = _case()
     del fitted.diagnostics
-    with pytest.raises(ValueError, match="缺少精修诊断"):
-        _check_diagnostics(fitted, region)
+    raises(ValueError, _check_diagnostics, fitted, region, match="缺少精修诊断")
 
 
 def test_packaged_probe_accepts_undefined_serial_metrics():
     fitted, region = _case()
     fitted.model_curve[1:4] = [.5, 1., .75]
-    fitted.diagnostics = FitDiagnostics(3, 0., None, None)
-    assert _check_diagnostics(fitted, region)["residual_lag1"] is None
+    fitted.diagnostics = call(FitDiagnostics, 3, 0., None, None)
+    assert call(_check_diagnostics, fitted, region)["residual_lag1"] is None

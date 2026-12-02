@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from contracts import call
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "data" / "assets"
@@ -28,13 +29,13 @@ def test_paths_source_layout():
     """源码态：根目录=仓库根，内置默认路径全部真实存在。"""
     from autoxps.paths import app_root, asset_path, data_path
 
-    assert app_root() == ROOT
-    assert data_path("references").is_dir()
-    assert data_path("references-cu2p").is_dir()
-    assert data_path("references-fe2p").is_dir()
-    assert data_path("models", "co2p").is_dir()
-    assert data_path("knowledge", "元素XPS知识库.md").is_file()
-    assert asset_path("splash.png") == ASSETS / "splash.png"
+    assert call(app_root) == ROOT
+    assert call(data_path, "references").is_dir()
+    assert call(data_path, "references-cu2p").is_dir()
+    assert call(data_path, "references-fe2p").is_dir()
+    assert call(data_path, "models", "co2p").is_dir()
+    assert call(data_path, "knowledge", "元素XPS知识库.md").is_file()
+    assert call(asset_path, "splash.png") == ASSETS / "splash.png"
 
 
 def test_paths_frozen_meipass(monkeypatch, tmp_path):
@@ -43,8 +44,8 @@ def test_paths_frozen_meipass(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     from autoxps.paths import app_root, asset_path
 
-    assert app_root() == tmp_path
-    assert asset_path("app.ico") == tmp_path / "data" / "assets" / "app.ico"
+    assert call(app_root) == tmp_path
+    assert call(asset_path, "app.ico") == tmp_path / "data" / "assets" / "app.ico"
 
 
 def test_paths_frozen_without_meipass(monkeypatch, tmp_path):
@@ -56,7 +57,7 @@ def test_paths_frozen_without_meipass(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "executable", str(exe_dir / "AutoXPS.exe"))
     from autoxps.paths import app_root
 
-    assert app_root() == exe_dir
+    assert call(app_root) == exe_dir
 
 
 def _ico_sizes(raw: bytes) -> set[int]:
@@ -105,7 +106,7 @@ def test_splash_asset_is_artwork(qapp):
 
     from autoxps.gui.splash import build_splash_pixmap
 
-    pix = build_splash_pixmap()
+    pix = call(build_splash_pixmap)
     assert (pix.width(), pix.height()) == (640, 400)
     img = pix.toImage()
     colors = {
@@ -133,12 +134,12 @@ def test_splash_message_color_adapts(qapp, tmp_path, monkeypatch):
     from autoxps.gui import splash as splash_mod
     from autoxps.gui.splash import AutoXPSSplash
 
-    art = AutoXPSSplash()
+    art = call(AutoXPSSplash)
     assert art._msg_color.name().upper() == "#1D3557"
     art.close()
 
     monkeypatch.setattr(splash_mod, "_SPLASH_PNG", tmp_path / "missing.png")
-    fallback = AutoXPSSplash()
+    fallback = call(AutoXPSSplash)
     assert fallback._msg_color.name().upper() == "#FFFFFF"
     fallback.close()
 
@@ -147,7 +148,7 @@ def test_main_entry_window_icon(qapp):
     """入口把 app.ico 设为应用图标（任务栏/标题栏可见）。"""
     from autoxps.__main__ import _apply_window_icon
 
-    _apply_window_icon(qapp)
+    call(_apply_window_icon, qapp)
     assert not qapp.windowIcon().isNull()
 
 
@@ -156,7 +157,7 @@ def test_main_entry_probe_report(tmp_path):
     from autoxps.__main__ import _write_probe
 
     out = tmp_path / "probe.json"
-    _write_probe(str(out))
+    call(_write_probe, str(out))
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["passed"] is True
     assert report["frozen"] is False
@@ -222,7 +223,7 @@ def test_splash_construct_shows_itself(qapp):
     """开场画面构造即上屏——曾经"建了没 show"导致画面全程不可见。"""
     from autoxps.gui.splash import AutoXPSSplash
 
-    splash = AutoXPSSplash()
+    splash = call(AutoXPSSplash)
     assert splash.isVisible()
     splash.close()
 
@@ -234,7 +235,7 @@ def test_hold_splash_minimum_duration(qapp):
     from autoxps.__main__ import _hold_splash
 
     t0 = _time.perf_counter()
-    _hold_splash(t0 - 0.01, minimum=0.15)
+    call(_hold_splash, t0 - 0.01, minimum=0.15)
     elapsed = _time.perf_counter() - t0
     assert 0.14 <= elapsed < 0.5
 
@@ -247,7 +248,7 @@ def test_hold_splash_default_three_seconds(qapp):
 
     assert _SPLASH_MIN_S == 3.0
     t0 = _time.perf_counter()
-    _hold_splash(t0 - 2.95)
+    call(_hold_splash, t0 - 2.95)
     elapsed = _time.perf_counter() - t0
     assert elapsed < 0.5
 
@@ -259,7 +260,7 @@ def test_excepthook_branches_no_window_and_bad_stderr(qapp, monkeypatch, preserv
     from autoxps import __main__ as entry
 
     entry._WINDOW_REF = None
-    entry._install_excepthook()
+    call(entry._install_excepthook)
 
     class _Boom:
         def write(self, *_a):
@@ -277,6 +278,6 @@ def test_theme_font_injection_offscreen(qapp):
     """字体健壮性：平台字体目录为空时显式注入中文字体文件（离屏截图曾全 tofu）。"""
     from autoxps.gui.theme import resolve_font
 
-    family = resolve_font()
+    family = call(resolve_font)
     assert family in ("Microsoft YaHei UI", "Microsoft YaHei", "SimHei",
                       "Noto Sans CJK SC"), f"回退到非中文字体: {family}"

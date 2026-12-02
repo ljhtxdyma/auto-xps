@@ -12,6 +12,7 @@ from setuptools import Distribution, find_packages
 from setuptools.command.build_py import build_py
 
 from autoxps import runtime_probe
+from contracts import call, raises
 
 ROOT = Path(__file__).resolve().parents[1]
 DSET_RESOURCES = {f"src/autoxps/core/importers/{name}" for name in
@@ -63,8 +64,8 @@ def test_installed_package_resources_take_precedence_over_source_layout(monkeypa
     package = tmp_path / "site-packages" / "autoxps"
     (package / "data" / "models").mkdir(parents=True)
     monkeypatch.setattr(paths, "__file__", str(package / "paths.py"))
-    assert paths.app_root() == package
-    assert paths.data_path("models") == package / "data" / "models"
+    assert call(paths.app_root) == package
+    assert call(paths.data_path, "models") == package / "data" / "models"
 
 
 def _spec_tree(directory):
@@ -98,7 +99,7 @@ def test_frozen_spec_selects_runtime_assets_and_licenses(tmp_path):
     private = tmp_path / "tests/data/thermo_identify/private.VGD"
     private.parent.mkdir(parents=True)
     private.write_bytes(b"private fixture must not enter release")
-    output = _execute_spec(tmp_path)
+    output = call(_execute_spec, tmp_path)
     sources = {Path(source).relative_to(tmp_path).as_posix() for source, _ in output["datas"]}
     assert {"LICENSE", "LICENSE-NOTICES.md", "autoxps_vamas/NOTICE"} <= sources
     assert DSET_RESOURCES <= sources
@@ -115,12 +116,11 @@ def test_frozen_spec_selects_runtime_assets_and_licenses(tmp_path):
 def test_frozen_spec_refuses_missing_required_assets(tmp_path, missing):
     _spec_tree(tmp_path)
     (tmp_path / missing).unlink()
-    with pytest.raises(FileNotFoundError, match="必需"):
-        _execute_spec(tmp_path)
+    raises(FileNotFoundError, _execute_spec, tmp_path, match="必需")
 
 
 def test_runtime_probe_runs_all_real_paths_without_raw_spectra():
-    report = runtime_probe.collect_runtime_checks()
+    report = call(runtime_probe.collect_runtime_checks)
     assert report["passed"] is True, report["errors"]
     assert set(report["checks"]) == {"model_co2p", "model_cu2p", "model_fe2p", "knowledge", "vamas", "nap"}
     for family in ("co2p", "cu2p", "fe2p"):
@@ -143,7 +143,7 @@ def test_runtime_probe_runs_all_real_paths_without_raw_spectra():
 def test_runtime_probe_reports_missing_models_and_continues_other_checks(monkeypatch, tmp_path):
     for family in ("co2p", "cu2p", "fe2p"):
         monkeypatch.setitem(runtime_probe.MODEL_FAMILIES, family, (tmp_path / family, tmp_path / "refs"))
-    report = runtime_probe.collect_runtime_checks()
+    report = call(runtime_probe.collect_runtime_checks)
     assert report["passed"] is False
     assert len(report["errors"]) == 3
     assert all("FileNotFoundError" in error for error in report["errors"])
@@ -154,8 +154,7 @@ def test_runtime_probe_reports_missing_models_and_continues_other_checks(monkeyp
 
 @pytest.mark.parametrize("values", [[0.5], [float("nan"), 0.5], [-0.1, 1.1], [0.2, 0.2]])
 def test_probe_rejects_invalid_fraction_contract(values):
-    with pytest.raises(ValueError):
-        runtime_probe._fractions_contract(values, 2)
+    raises(ValueError, runtime_probe._fractions_contract, values, 2)
 
 
 @pytest.mark.parametrize("change", [{"r_squared": float("nan")}, {"r_squared": 0.1}, {"r_squared": 2.0},
@@ -168,15 +167,13 @@ def test_probe_rejects_broken_refinement(change):
                   model_curve=np.array([0.2, 1.0]), r_squared=1.0, normalization_peak=10.0,
                   fraction_basis="raw_reference", fwhm_eV=0.3, sigma_eV=0.3)
     fields.update(change)
-    with pytest.raises(ValueError):
-        region = runtime_probe.XPSRegion("reference", [1.0, 2.0], [2.0, 10.0])
-        runtime_probe._check_refined(SimpleNamespace(**fields), ["A", "B"], region.be, region)
+    region = call(runtime_probe.XPSRegion, "reference", [1.0, 2.0], [2.0, 10.0])
+    raises(ValueError, runtime_probe._check_refined, SimpleNamespace(**fields), ["A", "B"], region.be, region)
 
 
 def test_probe_refinement_none_is_failure():
-    with pytest.raises(ValueError, match="未收敛"):
-        region = runtime_probe.XPSRegion("reference", [1.0, 2.0], [2.0, 10.0])
-        runtime_probe._check_refined(None, ["A"], region.be, region)
+    region = call(runtime_probe.XPSRegion, "reference", [1.0, 2.0], [2.0, 10.0])
+    raises(ValueError, runtime_probe._check_refined, None, ["A"], region.be, region, match="未收敛")
 
 
 def test_strong_entry_probe_writes_failure_and_returns_nonzero(monkeypatch, tmp_path):
@@ -186,9 +183,8 @@ def test_strong_entry_probe_writes_failure_and_returns_nonzero(monkeypatch, tmp_
     monkeypatch.setenv("AUTOXPS_PROBE", str(out))
     monkeypatch.setenv("AUTOXPS_VERIFY_RUNTIME", "1")
     monkeypatch.setattr(runtime_probe, "collect_runtime_checks", lambda: {"passed": False, "errors": ["broken model"]})
-    with pytest.raises(SystemExit) as error:
-        entry._post_show(None, 3.0)
-    assert error.value.code == 1
+    error = raises(SystemExit, entry._post_show, None, 3.0)
+    assert error.code == 1
     report = json.loads(out.read_text(encoding="utf-8"))
     assert report["passed"] is False
     assert report["runtime"]["errors"] == ["broken model"]
@@ -200,7 +196,7 @@ def test_missing_visual_asset_cannot_pass_even_if_runtime_checks_pass(monkeypatc
     monkeypatch.setenv("AUTOXPS_VERIFY_RUNTIME", "1")
     monkeypatch.setattr(paths, "asset_path", lambda name: tmp_path / name)
     monkeypatch.setattr(runtime_probe, "collect_runtime_checks", lambda: {"passed": True, "errors": []})
-    report = entry._write_probe(str(tmp_path / "missing.json"))
+    report = call(entry._write_probe, str(tmp_path / "missing.json"))
     assert report["passed"] is False and report["icon"] is False
 
 
@@ -209,8 +205,7 @@ def test_probe_optional_switch_and_smoke_exit(monkeypatch):
 
     monkeypatch.delenv("AUTOXPS_PROBE", raising=False)
     monkeypatch.delenv("AUTOXPS_EXIT_AFTER_SHOW", raising=False)
-    assert entry._post_show(None, 3.0) is None
+    assert call(entry._post_show, None, 3.0) is None
     monkeypatch.setenv("AUTOXPS_EXIT_AFTER_SHOW", "1")
-    with pytest.raises(SystemExit) as error:
-        entry._post_show(None, 3.0)
-    assert error.value.code == 0
+    error = raises(SystemExit, entry._post_show, None, 3.0)
+    assert error.code == 0

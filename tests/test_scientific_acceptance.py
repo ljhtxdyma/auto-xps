@@ -15,6 +15,8 @@ import scientific_checks as checks  # noqa: E402
 import validate_ex506 as ex506  # noqa: E402
 import full_walkthrough as walkthrough  # noqa: E402
 
+from contracts import call, raises
+
 
 def fit(fractions=(0.95, 0.05), r2=0.99):
     return SimpleNamespace(
@@ -27,8 +29,7 @@ def fit(fractions=(0.95, 0.05), r2=0.99):
 
 @pytest.mark.parametrize("value", [[], [0.2, 0.2], [1.1, -0.1], [np.nan, 0.0]])
 def test_fraction_contract_rejects_invalid_values(value):
-    with pytest.raises(ValueError):
-        checks.fraction_map(["A", "B"], value)
+    raises(ValueError, checks.fraction_map, ["A", "B"], value)
 
 
 def test_fit_thresholds_record_both_failures_without_losing_values():
@@ -45,8 +46,7 @@ def test_wrong_phase_fails_even_with_perfect_r_squared():
 
 @pytest.mark.parametrize("refined", [None, fit(r2=np.nan)])
 def test_missing_or_nonfinite_refinement_fails(refined):
-    with pytest.raises(ValueError):
-        checks.fit_metrics(refined, ["A", "B"])
+    raises(ValueError, checks.fit_metrics, refined, ["A", "B"])
 
 
 def test_passing_reference_requires_actual_numeric_thresholds():
@@ -74,16 +74,14 @@ def test_acceptance_cannot_compare_legacy_or_unspecified_basis(basis):
         del refined.fraction_basis
     else:
         refined.fraction_basis = basis
-    with pytest.raises(ValueError):
-        checks.fit_metrics(refined, ["A", "B"], {"A": 1.0})
+    raises(ValueError, checks.fit_metrics, refined, ["A", "B"], {"A": 1.0})
 
 
 @pytest.mark.parametrize("fwhm", [np.nan, np.inf, .4])
 def test_acceptance_rejects_nonfinite_or_reinterpreted_fwhm(fwhm):
     refined = fit()
     refined.fwhm_eV = fwhm
-    with pytest.raises(ValueError, match="FWHM"):
-        checks.fit_metrics(refined, ["A", "B"])
+    raises(ValueError, checks.fit_metrics, refined, ["A", "B"], match="FWHM")
 
 
 def test_missing_asset_is_failure_evidence(tmp_path):
@@ -133,8 +131,7 @@ def test_ex506_manifest_has_all_groups_and_exact_mixture_pairs():
 
 @pytest.mark.parametrize("blocks", [[], [{"sample": "CoO"}, {"sample": "CoO"}]])
 def test_missing_or_duplicate_ex506_sample_is_not_silently_ignored(blocks):
-    with pytest.raises(ValueError):
-        ex506.select_block(blocks, "CoO")
+    raises(ValueError, ex506.select_block, blocks, "CoO")
 
 
 def test_missing_models_and_data_still_write_every_case(monkeypatch, tmp_path):
@@ -155,14 +152,12 @@ def test_missing_models_and_data_still_write_every_case(monkeypatch, tmp_path):
 
 def test_empty_copper_selection_fails_walkthrough(monkeypatch):
     monkeypatch.setattr(walkthrough, "sniff_and_import", lambda path: [])
-    with pytest.raises(ValueError, match="Expected 4 regions"):
-        walkthrough.t_predict_cu2p_thermo()
+    raises(ValueError, walkthrough.t_predict_cu2p_thermo, match="Expected 4 regions")
 
 
 def test_duplicate_copper_cannot_replace_a_missing_position():
     regions = [SimpleNamespace(name=name) for name in ("P4·Cu2p", "P5·Cu2p", "P6·Cu2p", "P6·Cu2p")]
-    with pytest.raises(ValueError, match="identity"):
-        walkthrough.exact_regions(regions, walkthrough.CU_NAMES)
+    raises(ValueError, walkthrough.exact_regions, regions, walkthrough.CU_NAMES, match="identity")
 
 
 def test_all_ten_reference_checks_run_even_if_models_are_missing(monkeypatch):
@@ -180,14 +175,13 @@ def test_binding_energy_conversion_uses_metadata_not_axis_magnitude():
     axis = np.array([700.0, 701.0])
     np.testing.assert_array_equal(ex506.binding_energy(axis, SimpleNamespace(abscissaLabel="binding energy")), axis)
     np.testing.assert_allclose(ex506.binding_energy(axis, SimpleNamespace(abscissaLabel="kinetic energy", sourceEnergy=1486.61)), [786.61, 785.61])
-    with pytest.raises(ValueError):
-        ex506.binding_energy(axis, SimpleNamespace(abscissaLabel="unknown"))
+    raises(ValueError, ex506.binding_energy, axis, SimpleNamespace(abscissaLabel="unknown"))
 
 
 def test_thermo_rule_regression_retains_missing_evidence_and_measured_auger(monkeypatch):
     fixture = Path(__file__).parent / "data/thermo_identify"
     monkeypatch.setattr(walkthrough, "THERMO", fixture)
-    result = walkthrough.t_textbook_identify_thermo()
+    result = call(walkthrough.t_textbook_identify_thermo)
     assert len(result["assignments"]) == 24
     assert result["rule_contract"] == "missing_evidence_retained_20260926"
     assert "not a scientific accuracy improvement" in result["interpretation"]
@@ -201,18 +195,18 @@ def test_thermo_rule_regression_retains_missing_evidence_and_measured_auger(monk
     assert "证据不足" in evidence["CuInS2"]["verdict"]
     assert set(evidence["same_sample_regions"]) == {
         "P5·C1s", "P5·Cu2p", "P5·CuLM2", "P5·O1s", "P5·XPS Survey", "P5·Zr3d"}
-    assert next(row for row in result["assignments"] if row["region"] == "P5·Cu2p")["best_state"] == "CuInS2"
+    assert call(next, (row for row in result["assignments"] if row["region"] == "P5·Cu2p"))["best_state"] == "CuInS2"
 
 
 @pytest.mark.parametrize("violation", ["missing_veto", "missing_gap", "missing_confidence", "wrong_order", "wrong_best", "metal_auger"])
 def test_p5_rule_contract_rejects_false_absence_confidence_or_discrimination(violation):
     from autoxps.identify.engine import Assignment
 
-    missing = Assignment("CuInS2", 932.6, .5, z_alpha=.6665,
+    missing = call(Assignment, "CuInS2", 932.6, .5, z_alpha=.6665,
                          evidence_gaps=["元素 In/S 无可用窄扫峰"])
-    oxide = Assignment("Cu2O", 932.43, 1.5417, z_alpha=.4064, z_auger=.3335,
+    oxide = call(Assignment, "Cu2O", 932.43, 1.5417, z_alpha=.4064, z_auger=.3335,
                        alpha_measured=1849.3)
-    metal = Assignment("Cu(0)", 932.62, .9, z_alpha=6.4665, z_auger=6.9998)
+    metal = call(Assignment, "Cu(0)", 932.62, .9, z_alpha=6.4665, z_auger=6.9998)
     candidates = [missing, oxide, metal]
     if violation == "missing_veto":
         missing.veto_reasons = ["In/S absent"]
@@ -224,6 +218,5 @@ def test_p5_rule_contract_rejects_false_absence_confidence_or_discrimination(vio
         candidates.reverse()
     elif violation == "metal_auger":
         metal.z_alpha = .2
-    best = oxide if violation == "wrong_best" else next(a for a in candidates if a.state == "CuInS2")
-    with pytest.raises(ValueError):
-        walkthrough._p5_candidate_evidence(SimpleNamespace(assignments=candidates, best=best))
+    best = oxide if violation == "wrong_best" else call(next, (a for a in candidates if a.state == "CuInS2"))
+    raises(ValueError, walkthrough._p5_candidate_evidence, SimpleNamespace(assignments=candidates, best=best))

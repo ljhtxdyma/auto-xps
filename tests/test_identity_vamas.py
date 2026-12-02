@@ -7,6 +7,7 @@ import pytest
 from autoxps.core.context import bind_source, sample_key, source_sample_key
 from autoxps.core.importers import sniff_and_import
 from autoxps.core.importers.vamas import _canonical_coordinate, read_vamas
+from contracts import call, raises
 
 
 def _document(blocks, mode="MAP"):
@@ -40,17 +41,17 @@ def _write(path, blocks, mode="MAP"):
 def test_map_equivalent_coordinates_share_identity_across_orbitals(tmp_path):
     path = _write(tmp_path / "map.vms", [("C", "1s", "sample A", "1", "-0"),
                                         ("O", "1s", "sample A", "1.0", "+0.000e999")])
-    first, second = read_vamas(path)
+    first, second = call(read_vamas, path)
     assert first.name == "C1s" and second.name == "O1s"
-    assert sample_key(first) == sample_key(second)
-    assert sample_key(first) == source_sample_key(path, "vamas-map", "sample A", "1e0", "0")
+    assert call(sample_key, first) == call(sample_key, second)
+    assert call(sample_key, first) == call(source_sample_key, path, "vamas-map", "sample A", "1e0", "0")
     for region, x, y in [(first, "1", "-0"), (second, "1.0", "+0.000e999")]:
         assert region.meta["vamas_mode"] == "MAP"
         assert region.meta["vamas_sample_id"] == "sample A"
         assert region.meta["map_x"] == x and region.meta["map_y"] == y
         assert region.meta["group"] == "sample A"
-        identity = sample_key(region)
-        assert sample_key(bind_source(region, path)) == identity
+        identity = call(sample_key, region)
+        assert call(sample_key, call(bind_source, region, path)) == identity
 
 
 def test_map_distinct_coordinates_samples_and_sources_are_isolated(tmp_path):
@@ -58,9 +59,9 @@ def test_map_distinct_coordinates_samples_and_sources_are_isolated(tmp_path):
               ("O", "1s", "sample A", "2", "2"),
               ("N", "1s", "sample A", "1", "3"),
               ("C", "1s", "sample B", "1", "2")]
-    first = read_vamas(_write(tmp_path / "first.vms", blocks))
-    second = read_vamas(_write(tmp_path / "second.vms", blocks))
-    assert len({sample_key(region) for region in first + second}) == 8
+    first = call(read_vamas, _write(tmp_path / "first.vms", blocks))
+    second = call(read_vamas, _write(tmp_path / "second.vms", blocks))
+    assert len({call(sample_key, region) for region in first + second}) == 8
 
 
 def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
@@ -69,9 +70,9 @@ def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
     path = _write(tmp_path / "precise.vms", [("C", "1s", "A", x1, "2"),
                                             ("O", "1s", "A", x2, "2"),
                                             ("N", "1s", "A", x1+"000", "2")])
-    first, second, equivalent = read_vamas(path)
-    assert sample_key(first) != sample_key(second)
-    assert sample_key(first) == sample_key(equivalent)
+    first, second, equivalent = call(read_vamas, path)
+    assert call(sample_key, first) != call(sample_key, second)
+    assert call(sample_key, first) == call(sample_key, equivalent)
     assert first.meta["map_x"] == x1
 
 
@@ -80,9 +81,9 @@ def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
 def test_map_extreme_exponents_are_compact_and_exact(tmp_path, x1, x2):
     path = _write(tmp_path / "exponent.vms", [("C", "1s", "A", x1, "0"),
                                              ("O", "1s", "A", x2, "0")])
-    first, equivalent = read_vamas(path)
-    assert sample_key(first) == sample_key(equivalent)
-    coordinates = json.loads(sample_key(first).removeprefix("sample:"))[-2:]
+    first, equivalent = call(read_vamas, path)
+    assert call(sample_key, first) == call(sample_key, equivalent)
+    coordinates = json.loads(call(sample_key, first).removeprefix("sample:"))[-2:]
     assert len(coordinates[0]) < 20
     assert first.meta["map_x"] == x1
 
@@ -92,31 +93,29 @@ def test_map_extreme_exponents_are_compact_and_exact(tmp_path, x1, x2):
 def test_map_invalid_or_missing_coordinate_cannot_fall_back_to_group(tmp_path, invalid, axis):
     x, y = (invalid, "1") if axis == "x" else ("1", invalid)
     path = _write(tmp_path / "invalid.vms", [("C", "1s", "shared group", x, y)])
-    with pytest.raises(ValueError, match=rf"invalid.vms.*MAP {axis} 坐标"):
-        read_vamas(path)
+    raises(ValueError, read_vamas, path, match=rf"invalid.vms.*MAP {axis} 坐标")
 
 
 @pytest.mark.parametrize("invalid", [None, 1, 1.0, b"1", True, ["1"]])
 def test_map_coordinate_requires_original_text_without_prior_numeric_conversion(invalid):
-    with pytest.raises(ValueError, match="MAP x 坐标必须为原始文本"):
-        _canonical_coordinate(invalid, "x", Path("map.vms"))
+    raises(ValueError, _canonical_coordinate, invalid, "x", Path("map.vms"), match="MAP x 坐标必须为原始文本")
 
 
 def test_norm_import_keeps_legacy_metadata_and_group_identity(tmp_path):
     path = _write(tmp_path / "normal.vms", [("C", "1s", "A", "", ""),
                                            ("O", "1s", "A", "", ""),
                                            ("N", "1s", "B", "", "")], mode="NORM")
-    first, second, other = read_vamas(path)
+    first, second, other = call(read_vamas, path)
     assert first.meta == {"origin": "VAMAS", "group": "A", "hv": 1486.6,
                           "original_axis": "Binding Energy", "counts_unit": "counts/s", "scans": 3}
-    imported = sniff_and_import(path)
-    assert sample_key(imported[0]) == sample_key(imported[1])
-    assert sample_key(imported[0]) != sample_key(imported[2])
+    imported = call(sniff_and_import, path)
+    assert call(sample_key, imported[0]) == call(sample_key, imported[1])
+    assert call(sample_key, imported[0]) != call(sample_key, imported[2])
     assert second.meta["group"] == "A" and other.meta["group"] == "B"
 
 
 def test_existing_real_map_fixture_imports_with_position_identity():
-    regions = read_vamas(Path(__file__).parent / "data" / "bam_jrc620001.vms")
+    regions = call(read_vamas, Path(__file__).parent / "data" / "bam_jrc620001.vms")
     assert len(regions) == 13
     assert all(region.meta["vamas_mode"] == "MAP" for region in regions)
     assert all(region.meta["map_x"] and region.meta["map_y"] for region in regions)

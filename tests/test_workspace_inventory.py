@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from contracts import raises
 
 
 @pytest.fixture
@@ -59,8 +60,7 @@ def test_directory_link_is_indexed_without_following_it(audit, tmp_path, monkeyp
 
 
 def test_rejects_project_outside_workspace(audit, tmp_path):
-    with pytest.raises(ValueError, match="direct child"):
-        audit.inventory(tmp_path, tmp_path.parent)
+    raises(ValueError, audit.inventory, tmp_path, tmp_path.parent, match="direct child")
 
 
 def test_unreadable_files_are_visible_errors(audit, tmp_path, monkeypatch):

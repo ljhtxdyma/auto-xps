@@ -13,6 +13,7 @@ from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.gui.navigation import WorkspaceNavigation, _analysis_status
 from autoxps.gui.theme import COLORS, FONT_SIZE, apply_theme
+from contracts import call
 
 
 @pytest.fixture(scope="module")
@@ -30,11 +31,11 @@ def analysis(r_squared=.99, fractions=(.5, .5), refined_fractions=(.5, .5), phas
 
 @pytest.fixture
 def panel(qapp, tmp_path):
-    widget = WorkspaceNavigation()
+    widget = call(WorkspaceNavigation)
     regions = []
     for name, sample in (("Cu2p", "alpha"), ("O1s", "alpha"), ("Cu2p", "beta"),
                          ("Fe2p", "beta"), ("Co2p", "gamma")):
-        regions.append(XPSRegion(name, np.array([1., 2., 3.]), np.array([1., 2., 1.]),
+        regions.append(call(XPSRegion, name, np.array([1., 2., 3.]), np.array([1., 2., 1.]),
                                  {"source_path": str(tmp_path / f"sample-{sample}.json"),
                                   "sample_id": sample}))
     results = {id(regions[1]): {"refined": None}, id(regions[2]): analysis(),
@@ -63,7 +64,7 @@ def test_samples_preserve_original_names_identity_and_source(panel):
     widget, regions, _ = panel
     assert widget.tree.topLevelItemCount() == 3
     assert [widget.tree.topLevelItem(i).text(0) for i in range(3)] == ["sample-alpha", "sample-beta", "sample-gamma"]
-    items = child_items(widget.tree)
+    items = call(child_items, widget.tree)
     assert [item.text(0) for item in items] == [region.name for region in regions]
     assert [item.data(0, Qt.ItemDataRole.UserRole) for item in items] == list(range(5))
     assert [item.toolTip(0) for item in items] == [region.meta["source_path"] for region in regions]
@@ -124,7 +125,7 @@ def test_refresh_preserves_logical_region_when_order_changes(panel):
 def test_replacement_snapshot_preserves_valid_index_and_empty_clears_it(panel):
     widget, regions, _ = panel
     widget.set_current(1)
-    replacement = [XPSRegion(region.name, region.be, region.counts, region.meta.copy()) for region in regions]
+    replacement = [call(XPSRegion, region.name, region.be, region.counts, region.meta.copy()) for region in regions]
     widget.set_regions(replacement, {})
     assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 1
     widget.set_regions([], {})
@@ -134,7 +135,7 @@ def test_replacement_snapshot_preserves_valid_index_and_empty_clears_it(panel):
 
 def test_mouse_and_keyboard_selection_emit_original_index_once(panel, qapp):
     widget, _, _ = panel
-    items = child_items(widget.tree)
+    items = call(child_items, widget.tree)
     spy = QSignalSpy(widget.regionSelected)
     QTest.mouseClick(widget.tree.viewport(), Qt.MouseButton.LeftButton,
                      pos=widget.tree.visualItemRect(items[0]).center())
@@ -150,7 +151,7 @@ def test_mouse_and_keyboard_selection_emit_original_index_once(panel, qapp):
 def test_clicking_current_region_reactivates_once_and_other_region_is_not_duplicated(panel):
     widget, _, _ = panel
     widget.set_current(0)
-    items = child_items(widget.tree)
+    items = call(child_items, widget.tree)
     spy = QSignalSpy(widget.regionSelected)
     QTest.mouseClick(widget.tree.viewport(), Qt.MouseButton.LeftButton,
                      pos=widget.tree.visualItemRect(items[0]).center())
@@ -169,7 +170,7 @@ def test_analysis_status_refresh_does_not_select_or_modify_results(panel):
     results[id(regions[0])] = analysis()
     spy = QSignalSpy(widget.regionSelected)
     widget.set_regions(regions, results)
-    assert child_items(widget.tree)[0].text(1) == "已精修"
+    assert call(child_items, widget.tree)[0].text(1) == "已精修"
     assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 1
     assert spy.count() == 0 and results[id(regions[0])]["refined"].r_squared == .99
 
@@ -185,17 +186,17 @@ def test_analysis_status_refresh_does_not_select_or_modify_results(panel):
     (analysis(phases=("unknown", "A")), "拟合待复核"),
 ])
 def test_status_thresholds_align_phase_names_and_handle_bad_results(result, expected):
-    assert _analysis_status(result)[0] == expected
+    assert call(_analysis_status, result)[0] == expected
 
 
 def test_unknown_source_and_distinct_samples_with_same_label(qapp, tmp_path):
-    widget = WorkspaceNavigation()
-    unknown = XPSRegion("survey", [1., 2.], [1., 1.])
-    others = [XPSRegion("Cu2p", [1., 2.], [1., 1.], {"source": str(tmp_path / folder / "same.csv")})
+    widget = call(WorkspaceNavigation)
+    unknown = call(XPSRegion, "survey", [1., 2.], [1., 1.])
+    others = [call(XPSRegion, "Cu2p", [1., 2.], [1., 1.], {"source": str(tmp_path / folder / "same.csv")})
               for folder in ("first", "second")]
     widget.set_regions([unknown, *others], {})
     assert widget.tree.topLevelItemCount() == 3
-    assert child_items(widget.tree)[0].toolTip(0) == "未记录来源路径"
+    assert call(child_items, widget.tree)[0].toolTip(0) == "未记录来源路径"
     assert widget.tree.topLevelItem(1).text(0) == widget.tree.topLevelItem(2).text(0) == "same"
     assert widget.tree.topLevelItem(1).toolTip(0) != widget.tree.topLevelItem(2).toolTip(0)
     widget.close()
@@ -204,9 +205,9 @@ def test_unknown_source_and_distinct_samples_with_same_label(qapp, tmp_path):
 def test_theme_applies_ten_point_font_and_input_focus_style(qapp):
     old_font, old_stylesheet = qapp.font(), qapp.styleSheet()
     try:
-        apply_theme(qapp)
+        call(apply_theme, qapp)
         assert FONT_SIZE == 10 and qapp.font().pointSize() == 10
-        widget = WorkspaceNavigation()
+        widget = call(WorkspaceNavigation)
         assert widget.search.font().pointSize() == 10
         assert "QLineEdit:focus" in qapp.styleSheet() and "QTreeWidget:focus" in qapp.styleSheet()
         assert "QPushButton#sectionButton:checked" in qapp.styleSheet()

@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 测试对生产代码的直接调用改为契约（`tests/contracts.py`）：`call(function, ...)` 约定不抛异常，`raises(ValueError, function, ...)` 代替 `with pytest.raises`，`require(condition, ...)` 断言界面动作已生效。变异引擎只把用例调用阶段的 `AssertionError` 计为检出，被测代码抛出的其他异常既不算检出，还会按基础设施错误中止整轮；官方默认子集此前在第 23 个变异体处因此中止。本轮把 57 个已有测试文件里对生产代码的直接调用改写为契约（`call` 一千二百余处、`raises` 两百余处，含夹具、辅助函数、嵌套函数、`try/finally` 块和脚本入口），233 处 `with pytest.raises` 全部改为 `raises`，“未抛出”从此也是断言失败；`sys.exit` 同样按意外结果报出。夹具中的契约失败延后到用例调用阶段报出，作用域夹具拿到的是占位值，后续用例对它的使用同样是断言失败。同时新增契约包装自身、命令行入口、会话文本和归属引擎边界的测试文件，`quality/public-tests.txt` 增加 `test_contracts.py`、`test_session_boundaries.py`、`test_cli.py`、`test_ml.py`、`test_training_contract.py`、`test_analysis_contracts.py` 和 `test_identify_boundaries.py`，都已在公开克隆模拟中通过。引擎的判定规则和质量门阈值没有改动；约定见[开发文档](DEVELOPMENT.md)，子集变异结果不等于全量变异通过。
 - 新增参考混合可辨识性诊断：对已发布的参考库计算秩、条件数、最相似参考对和最弱相系数方向，并随分析说明显示。它是描述性指标，没有通过阈值，也不改变模型或分数。秩小于相数时（参考谱线性相关，或能量点少于相数）条件数记为无穷大；数学上并列的最相似对取相顺序最前的一对。本机复跑把 Fe 2p 纯相标样和含 Fe 混合物的失败追溯到参考谱近共线（Fe3O4/FeO 相关 0.988；Fe 库条件数 52，Co 18，Cu 11），说明现有参考谱下三种 Fe 氧化物的比例无法由谱形唯一确定。这是路线图第 3 项的诊断部分，**不是修复**：科学套件成绩仍为 15/16、16/21。
 - 化学态归属入口在知识库缺失或无法解析时，于状态栏和日志给出明确说明并指出其余功能不受影响；此前公开克隆中点击该按钮没有任何可见反馈。
 - `quality/check.cmd` 在项目无 `.venv` 时输出 ASCII 英文提示并以 2 退出，不再触发 cmd.exe 的本地化报错。

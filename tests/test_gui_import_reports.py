@@ -11,20 +11,22 @@ from autoxps.core.importers.reporting import ImportFailure, ImportIssue, ImportR
 from autoxps.core.model import XPSRegion
 from autoxps.core.session import save_session
 from autoxps.gui import main_window, workspace
+from contracts import call, raises, require
 
 
 @pytest.fixture
 def window(tmp_path):
     app = QApplication.instance() or QApplication([])
-    win = main_window.MainWindow()
+    win = call(main_window.MainWindow)
     path = tmp_path / "existing.csv"
     path.write_text("770,10\n771,40\n772,20\n", encoding="utf-8")
-    win.load_file(path)
-    region = win._current_region
-    result = {"preserved": True}
-    win._analyses[id(region)] = result
-    win._last_analysis = result
-    win._calibrations[sample_key(region)] = 1.25
+    call(win.load_file, path)
+    region, result = win._current_region, {"preserved": True}
+    # 后续步骤依赖导入结果；契约失败时由 conftest 在调用阶段以断言报出。
+    if require(region is not None, "夹具应先导入一条谱并选中它"):
+        win._analyses[id(region)] = result
+        win._last_analysis = result
+        win._calibrations[call(sample_key, region)] = 1.25
     yield win
     win.close()
     app.processEvents()
@@ -37,17 +39,17 @@ def _state(win):
 
 
 def _region(path, sample="stable-sample"):
-    return XPSRegion("Co2p", np.array([770., 771., 772.]), np.array([11., 53., 27.]),
+    return call(XPSRegion, "Co2p", np.array([770., 771., 772.]), np.array([11., 53., 27.]),
                      meta={"source_path": str(path.resolve()), "sample_id": sample})
 
 
 def _issue(path, severity="warning", message="原始强度单位未声明"):
-    return ImportIssue(str(path.resolve()), "test_" + severity, severity, message)
+    return call(ImportIssue, str(path.resolve()), "test_" + severity, severity, message)
 
 
 def _partial_report(tmp_path):
     leaf = tmp_path / "actual.vgd"
-    report = ImportResult([_region(leaf)], imported_files=[str(leaf.resolve())], issues=[
+    report = call(ImportResult, [_region(leaf)], imported_files=[str(leaf.resolve())], issues=[
         _issue(leaf), _issue(tmp_path / "broken.vgd", "error", "数据损坏"),
         _issue(tmp_path / "notes.md", "info", "格式未登记"),
     ])
@@ -81,7 +83,7 @@ def test_report_warnings_keep_actual_source_identity(window, tmp_path, monkeypat
     window.load_file(tmp_path / "project.vgx")
     imported = window._regions[-1]
     assert imported.meta["source_path"] == original_source
-    assert sample_key(imported) == "stable-sample"
+    assert call(sample_key, imported) == "stable-sample"
     assert window._session_sources[-1] == str((tmp_path / "project.vgx").resolve())
     log = window._log.toPlainText()
     assert log.count("原始强度单位未声明") == 1
@@ -92,7 +94,7 @@ def test_report_warnings_keep_actual_source_identity(window, tmp_path, monkeypat
 @pytest.mark.parametrize("summary_in_error", [False, True])
 def test_failed_report_is_visible_without_changing_workspace(window, tmp_path, monkeypatch,
                                                            summary_in_error):
-    report = ImportResult(issues=[_issue(tmp_path / "bad.vgd", "error", "缺少能量轴"),
+    report = call(ImportResult, issues=[_issue(tmp_path / "bad.vgd", "error", "缺少能量轴"),
                                   _issue(tmp_path / "notes.md", "info")])
     message = "没有有效光谱" + (report.summary() if summary_in_error else "")
     monkeypatch.setattr(main_window, "sniff_and_import",
@@ -136,7 +138,7 @@ def test_open_dialog_uses_registered_extensions(window, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getOpenFileNames",
                         lambda *args: (supplied.append(args[-1]) or ([], "")))
     window.open_file_dialog()
-    assert supplied == [file_dialog_filter()]
+    assert supplied == [call(file_dialog_filter)]
     for extension in (".pro", ".dset", ".vamas", ".npl", ".asc", ".dat", ".xlsm"):
         assert "*" + extension in supplied[0]
 
@@ -146,11 +148,11 @@ def test_legacy_partial_sources_retain_reports_before_extend(tmp_path, monkeypat
     good, missing = str(tmp_path / "project.vgx"), str(tmp_path / "missing.csv")
     monkeypatch.setattr(workspace, "sniff_and_import",
                         lambda path: report if path == good else _raise(FileNotFoundError("已移动")))
-    data, note = workspace.load_legacy([good, missing])
+    data, note = call(workspace.load_legacy, [good, missing])
     assert "恢复 1/2 个导入路径" in note and report.summary() in note
     assert "已移动" in note
     assert data["sources"] == [good] and data["regions"] == list(report)
-    assert sample_key(data["regions"][0]) == "stable-sample"
+    assert call(sample_key, data["regions"][0]) == "stable-sample"
     assert len(data["import_details"]) == 4
     assert any("数据损坏" in line for line in data["import_details"])
 
@@ -158,7 +160,7 @@ def test_legacy_partial_sources_retain_reports_before_extend(tmp_path, monkeypat
 def test_legacy_issue_details_deduplicate_actual_source(tmp_path, monkeypatch):
     report = _partial_report(tmp_path)
     monkeypatch.setattr(workspace, "sniff_and_import", lambda path: report)
-    data, note = workspace.load_legacy([str(tmp_path / "A.vgx"), str(tmp_path / "B.vgx")])
+    data, note = call(workspace.load_legacy, [str(tmp_path / "A.vgx"), str(tmp_path / "B.vgx")])
     assert len(data["regions"]) == 2  # 不删除明确要求再次导入的谱。
     assert len(data["import_details"]) == 3
     assert note.count("原始强度单位未声明") == 0  # 逐文件详情单独写日志。
@@ -169,31 +171,28 @@ def test_legacy_plain_list_results_are_supported(tmp_path, monkeypatch, empty):
     regions = [] if empty else [_region(tmp_path / "data.csv")]
     monkeypatch.setattr(workspace, "sniff_and_import", lambda path: regions)
     if empty:
-        with pytest.raises(ValueError, match="原工作现场已保留.*没有光谱"):
-            workspace.load_legacy([str(tmp_path / "data.csv")])
+        raises(ValueError, workspace.load_legacy, [str(tmp_path / "data.csv")], match="原工作现场已保留.*没有光谱")
     else:
-        data, note = workspace.load_legacy([str(tmp_path / "data.csv")])
+        data, note = call(workspace.load_legacy, [str(tmp_path / "data.csv")])
         assert data["regions"] == regions and data["import_details"] == []
         assert "成功 1 文件 / 1 条谱" in note
 
 
 def test_all_failed_legacy_retains_file_diagnostics(tmp_path, monkeypatch):
-    report = ImportResult(issues=[_issue(tmp_path / "damaged.vgd", "error", "属性字段截断")])
+    report = call(ImportResult, issues=[_issue(tmp_path / "damaged.vgd", "error", "属性字段截断")])
     monkeypatch.setattr(workspace, "sniff_and_import",
                         lambda path: _raise(ImportFailure("工程损坏", report)))
-    with pytest.raises(ValueError) as caught:
-        workspace.load_legacy([str(tmp_path / "project.vgx")])
-    message = str(caught.value)
+    message = str(raises(ValueError, workspace.load_legacy, [str(tmp_path / "project.vgx")]))
     assert "原工作现场已保留" in message and report.summary() in message
     assert "属性字段截断" in message and str((tmp_path / "damaged.vgd").resolve()) in message
 
 
 def test_legacy_restore_displays_partial_details_and_final_summary(window, tmp_path, monkeypatch):
     report = _partial_report(tmp_path)
-    path = save_session(tmp_path / "session.json", [str(tmp_path / "project.vgx")])
+    path = call(save_session, tmp_path / "session.json", [str(tmp_path / "project.vgx")])
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
     monkeypatch.setattr(workspace, "sniff_and_import", lambda source: report)
-    window._on_open_session()
+    call(window._on_open_session)
     assert len(window._regions) == 1 and window._regions[0] is report[0]
     assert report.summary() in window.statusBar().currentMessage()
     log = window._log.toPlainText()
@@ -205,12 +204,12 @@ def test_legacy_internal_error_aborts_before_replacing_existing_workspace(window
                                                                         monkeypatch):
     good = str(tmp_path / "first.csv")
     report = _partial_report(tmp_path)
-    path = save_session(tmp_path / "session.json", [good, str(tmp_path / "defective.csv")])
+    path = call(save_session, tmp_path / "session.json", [good, str(tmp_path / "defective.csv")])
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
     monkeypatch.setattr(workspace, "sniff_and_import",
                         lambda source: report if source == good else _raise(RuntimeError("defect")))
     before = _state(window)
-    window._on_open_session()
+    call(window._on_open_session)
     assert _state(window) == before
     assert "[内部错误]" in window.statusBar().currentMessage()
     assert "RuntimeError: defect" in window._log.toPlainText()

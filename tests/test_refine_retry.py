@@ -14,6 +14,7 @@ import pytest
 from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.knowledge.library import ReferenceLibrary
+from contracts import call, raises
 
 refiner = importlib.import_module("autoxps.fit.refine")
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,8 +24,8 @@ FIXTURES = Path(__file__).parent / "data/refine_numerical"
 def float64_case():
     meta = json.loads((FIXTURES / "co3o4-float64-provenance.json").read_text(encoding="utf-8"))
     with np.load(FIXTURES / meta["fixture_file"], allow_pickle=False) as data:
-        region = XPSRegion("Co3O4", data["be"].copy(), data["counts"].copy())
-    library = ReferenceLibrary.load(ROOT / "data/references")
+        region = call(XPSRegion, "Co3O4", data["be"].copy(), data["counts"].copy())
+    library = call(ReferenceLibrary.load, ROOT / "data/references")
     assert library.phase_names == meta["cnn_initialization"]["phases"]
     return region, library, np.array(meta["cnn_initialization"]["fractions"])
 
@@ -105,7 +106,7 @@ def test_successful_primary_uses_unchanged_solver_defaults_once(small_problem, m
         return successful
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, None) is successful
+    assert call(refiner._minimize_refinement, residual, params, None) is successful
     assert calls == [{"method": "leastsq", "max_nfev": 4000}]
     assert params["x"].value == .25
 
@@ -127,7 +128,7 @@ def test_budget_retry_uses_fresh_parameters_and_runs_at_most_once(small_problem,
         return successful
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, None) is successful
+    assert call(refiner._minimize_refinement, residual, params, None) is successful
     assert calls == [{"method": "leastsq", "max_nfev": 4000},
                      {"method": "least_squares", "max_nfev": 2000}]
 
@@ -152,7 +153,7 @@ def test_nonbudget_or_unknown_failure_does_not_retry(small_problem, monkeypatch,
         return out
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, None) is None
+    assert call(refiner._minimize_refinement, residual, params, None) is None
     assert len(calls) == 1
 
 
@@ -169,7 +170,7 @@ def test_expected_optimizer_errors_do_not_retry_further(small_problem, monkeypat
         return budget_abort()
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, None) is None
+    assert call(refiner._minimize_refinement, residual, params, None) is None
     assert len(calls) == failed_call
 
 
@@ -184,7 +185,7 @@ def test_unsuccessful_retry_returns_none_without_third_attempt(small_problem, mo
         return budget_abort() if len(calls) == 1 else out
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, None) is None
+    assert call(refiner._minimize_refinement, residual, params, None) is None
     assert len(calls) == 2
 
 
@@ -201,8 +202,7 @@ def test_unexpected_error_or_interrupt_propagates_without_retry(small_problem, m
         return budget_abort()
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    with pytest.raises(error):
-        refiner._minimize_refinement(residual, params, None)
+    raises(error, refiner._minimize_refinement, residual, params, None)
     assert len(calls) == failed_call
 
 
@@ -218,7 +218,7 @@ def test_cancellation_at_boundary_prevents_next_optimizer(small_problem, monkeyp
         return budget_abort()
 
     monkeypatch.setattr(refiner.lmfit, "minimize", minimize)
-    assert refiner._minimize_refinement(residual, params, lambda: cancelled[0]) is None
+    assert call(refiner._minimize_refinement, residual, params, lambda: cancelled[0]) is None
     assert len(calls) == (0 if cancel_before_primary else 1)
 
 
@@ -226,7 +226,7 @@ def test_worker_passes_live_cancellation_predicate(monkeypatch):
     from autoxps.gui import workers
 
     region, library, initial = float64_case()
-    worker = workers.AnalysisWorker(SimpleNamespace(library=library), region)
+    worker = call(workers.AnalysisWorker, SimpleNamespace(library=library), region)
     cancellation = [False]
     predicate = lambda: cancellation[0]
     monkeypatch.setattr(worker, "isInterruptionRequested", predicate)
@@ -241,4 +241,4 @@ def test_worker_passes_live_cancellation_predicate(monkeypatch):
         return result
 
     monkeypatch.setattr(workers, "refine", capture)
-    assert worker._safe_refine(initial) is result
+    assert call(worker._safe_refine, initial) is result
