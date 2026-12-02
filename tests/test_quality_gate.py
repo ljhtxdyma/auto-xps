@@ -189,6 +189,27 @@ def test_cmd_help_has_no_shell_errors():
     assert result.stderr == ""
 
 
+def test_mutation_subset_script_runs_only_requested_modules():
+    """子集脚本默认用内置清单；传入模块路径时只跑这些模块，
+    使改动方可以对自己的模块复现变异证据。"""
+    saved_path, saved_modules = list(sys.path), dict(sys.modules)
+    spec = importlib.util.spec_from_file_location(
+        "mutation_subset_under_test", ROOT / "scripts/run_mutation_subset.py")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        default = module.select_files([])
+        assert [p.relative_to(ROOT).as_posix() for p in default] == module.SUBSET
+        requested = ["src/autoxps/core/identifiability.py", "src/autoxps/core/results.py"]
+        assert module.select_files(requested) == [ROOT / p for p in requested]
+        # 路径不存在时在启动引擎前就以 2 退出
+        assert module.main(["src/does/not/exist.py"]) == 2
+    finally:
+        sys.path[:] = saved_path
+        for name in set(sys.modules) - set(saved_modules):
+            del sys.modules[name]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")
 def test_cmd_without_venv_reports_in_ascii(tmp_path):
     """无 .venv 的克隆：check.cmd 必须自己给出 ASCII 英文提示并以 2 退出，
