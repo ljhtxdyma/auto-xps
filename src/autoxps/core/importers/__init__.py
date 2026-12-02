@@ -14,6 +14,7 @@ from autoxps.core.provenance import record_digest
 
 _TEXT_EXTS = {".csv", ".txt", ".dat", ".asc"}
 _INPUT_ERRORS = (ValueError, OSError, BadZipFile, ParseError)
+_BOM = b"\xef\xbb\xbf"
 _VAMAS_SIGNATURE = b"VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4"
 
 
@@ -183,8 +184,9 @@ def _import_by_extension(path: Path) -> ImportResult:
 
 def _has_vamas_signature(path: Path) -> bool:
     with path.open("rb") as stream:
-        line = stream.readline(256)
-    header = line.removeprefix(b"\xef\xbb\xbf").rstrip(b"\r\n")
+        # 只读足以判定标识行的字节数：最长的合法标识行是 BOM + 标识 + CRLF，不另设缓冲魔数
+        line = stream.readline(len(_BOM + _VAMAS_SIGNATURE + b"\r\n"))
+    header = line.removeprefix(_BOM).rstrip(b"\r\n")
     if header.startswith(b"VAMAS") and header != _VAMAS_SIGNATURE:
         raise ValueError("VAMAS 标准标识不匹配，不能作为普通两列谱读取")
     return header == _VAMAS_SIGNATURE

@@ -33,8 +33,7 @@ def read_vamas(path: str | Path) -> list[XPSRegion]:
         counts = np.asarray(data["y0"], dtype=float)
         if not np.all(np.isfinite(counts)):
             raise ValueError("VAMAS 强度必须全部为有限数值")
-        if np.any(counts < 0):
-            counts = np.clip(counts, 0.0, None)  # 原始基线噪声可为负，裁到 0
+        counts = np.clip(counts, 0.0, None)  # 原始基线噪声可为负，裁到 0；没有负值时结果不变
         name = str(spec.get("spectrum_type") or path.stem)
         regions.append(
             XPSRegion(
