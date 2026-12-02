@@ -136,7 +136,7 @@ def test_constructor_overrides_load_real_co_model_and_keep_other_families(
     win = call(mw.MainWindow, **kwargs)
     try:
         from autoxps.core.model import XPSRegion
-        regions = [XPSRegion(family, [779, 780, 781], [10, 20, 10])
+        regions = [call(XPSRegion, family, [779, 780, 781], [10, 20, 10])
                    for family in ("Co2p", "Cu2p", "Fe2p")]
         co = call(win._get_predictor, regions[0])
         assert co.library is not None and co.phases == co.library.phase_names

@@ -11,7 +11,7 @@ from contracts import call, raises
 
 
 def _analysis(name="Co2p", source="sample.csv"):
-    region = XPSRegion(
+    region = call(XPSRegion,
         name=name, be=np.array([780.0, 781.0, 782.0]),
         counts=np.array([20.0, 40.0, 60.0]), meta={"source": source},
     )

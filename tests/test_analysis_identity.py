@@ -59,7 +59,7 @@ def test_batch_finish_selects_second_same_named_region_by_identity():
     win = call(MainWindow)
     try:
         win._regions = [
-            XPSRegion(name="Fe2p", be=np.arange(705.0, 710.0), counts=np.ones(5) * scale)
+            call(XPSRegion, name="Fe2p", be=np.arange(705.0, 710.0), counts=np.ones(5) * scale)
             for scale in (10, 20)
         ]
         result = {"phases": ["Fe metal"], "fractions": np.array([1.0]),

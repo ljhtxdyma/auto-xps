@@ -22,10 +22,10 @@ def _peak(name, center, **meta):
 
 def _two_samples(tmp_path):
     first_path, second_path = tmp_path / "a.json", tmp_path / "b.json"
-    first = [bind_source(_peak(name, center), first_path) for name, center in [
+    first = [call(bind_source, call(_peak, name, center), first_path) for name, center in [
         ("C1s", 285.8), ("Cu2p", 933.6), ("CuLM2", 571.0), ("O1s", 531.5),
     ]]
-    second = [bind_source(_peak(name, center), second_path) for name, center in [
+    second = [call(bind_source, call(_peak, name, center), second_path) for name, center in [
         ("C1s", 286.8), ("Cu2p", 934.6),
     ]]
     return first, second

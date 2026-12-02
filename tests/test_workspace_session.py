@@ -21,7 +21,7 @@ from contracts import call, raises
 def workspace(tmp_path):
     sources = [str(tmp_path / folder / "same.csv") for folder in ("sample-a", "sample-b")]
     grid = np.array([930.0, 932.0, 934.0, 936.0])
-    regions = [XPSRegion("Cu2p", grid.copy(), np.array([10., 20., 50., 12.]) + i,
+    regions = [call(XPSRegion, "Cu2p", grid.copy(), np.array([10., 20., 50., 12.]) + i,
                          {"source": source, "extra": {"values": [1, "中文", True, None, 1.2]}})
                for i, source in enumerate(sources)]
     result = {

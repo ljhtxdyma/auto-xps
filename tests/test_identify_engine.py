@@ -196,8 +196,8 @@ def test_engine_kill_batch_peak_detection():
     """峰检测常数杀灭批：5 点下限/零谱、索引 2 起点、去重距离与保留逻辑。"""
     def _peaks(counts):
         be = np.linspace(100, 100 + len(counts) - 1, len(counts))
-        return [round(b, 2) for b, _ in find_peaks(
-            XPSRegion(name="T", be=be, counts=np.asarray(counts, float)))]
+        return [round(b, 2) for b, _ in call(find_peaks,
+            call(XPSRegion, name="T", be=be, counts=np.asarray(counts, float)))]
 
     assert _peaks([1, 50, 60, 50, 1]) == [102.0]  # 恰 5 点可检
     assert _peaks([5, 5.5, 6, 5.5, 5]) == [102.0]  # 净峰 1.0 > 0

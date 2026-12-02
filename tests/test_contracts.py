@@ -1,4 +1,4 @@
-"""契约包装自身：调用阶段报断言失败；夹具阶段的失败延后到调用阶段，由运行器计为检出。"""
+"""契约包装自身：调用阶段报断言失败；夹具阶段的失败中止夹具并延后到调用阶段，由运行器计为检出。"""
 import os
 import re
 import subprocess
@@ -31,10 +31,10 @@ def test_require_passes_when_the_condition_holds_and_fails_otherwise():
     assert contracts.require(True, "不应报出") is True
     with pytest.raises(AssertionError, match="两条谱都应进入工作区"):
         contracts.require(False, "两条谱都应进入工作区")
-    contracts.enter_phase("setup")
-    assert not contracts.require(False, "夹具中的条件不成立")
+    contracts.enter_phase("teardown")
+    assert isinstance(contracts.require(False, "拆除阶段的条件不成立"), contracts._Unavailable)  # 只记录
     contracts.enter_phase("call")
-    with pytest.raises(AssertionError, match="夹具中的条件不成立"):
+    with pytest.raises(AssertionError, match="拆除阶段的条件不成立"):
         contracts.report_setup_contracts()
 
 
@@ -76,9 +76,9 @@ def test_an_interpreter_exit_counts_as_an_unexpected_outcome():
         contracts.raises(ValueError, leave, 0)
 
 
-def test_failures_recorded_while_a_fixture_runs_are_reported_once_per_test():
-    contracts.enter_phase("setup")
-    contracts.call(boom)
+def test_failures_outside_the_call_phase_are_reported_once_at_the_next_call_phase():
+    contracts.enter_phase("teardown")  # 收集和拆除阶段：只记录，交出占位值
+    assert isinstance(contracts.call(boom), contracts._Unavailable)
     assert not contracts.raises(ValueError, quiet, 1)
     contracts.enter_phase("call")
     with pytest.raises(AssertionError) as caught:
@@ -86,21 +86,33 @@ def test_failures_recorded_while_a_fixture_runs_are_reported_once_per_test():
     assert "boom 不应抛异常" in str(caught.value)
     assert "quiet 应抛 ValueError，实际未抛异常" in str(caught.value)
     contracts.report_setup_contracts()  # 已报出的不重复
-    contracts.enter_phase("setup")
-    contracts.call(boom)
-    contracts.enter_phase("setup")  # 下一个用例从干净的记录开始
     contracts.enter_phase("call")
-    contracts.report_setup_contracts()
 
 
-def test_a_failed_fixture_call_leaves_a_placeholder_that_later_tests_can_only_fail_on():
-    """作用域夹具会原样缓存失败调用的返回值。后续用例拿到占位值后，对它的任何使用都是
-    断言失败，而不是对 None 取属性的 AttributeError（运行器把它当作基础设施错误）。"""
+def test_a_failed_contract_aborts_the_fixture_at_once():
+    """夹具里第一次契约失败就中止：随后的代码不再碰到失败调用的结果。此前占位值参与运算会在
+    夹具阶段抛 TypeError，运行器把它当作基础设施错误。"""
+    placeholder = contracts._Unavailable("占位值不应被使用")
     contracts.enter_phase("setup")
-    placeholder = contracts.call(boom)
+    for failing in (lambda: contracts.call(boom), lambda: contracts.raises(ValueError, quiet, 1),
+                    lambda: contracts.require(False, "条件不成立"), lambda: placeholder.attribute,
+                    lambda: placeholder[0], lambda: placeholder(), lambda: len(placeholder),
+                    lambda: list(placeholder), lambda: bool(placeholder), lambda: placeholder.__enter__()):
+        with pytest.raises(contracts._FixtureAbort):
+            failing()
     contracts.enter_phase("call")
-    with pytest.raises(AssertionError, match="夹具中的契约失败"):
-        contracts.report_setup_contracts()  # 第一个用例：延后报出
+    with pytest.raises(AssertionError, match="夹具中的契约失败") as caught:
+        contracts.report_setup_contracts()
+    for message in ("boom 不应抛异常", "quiet 应抛 ValueError", "条件不成立", "占位值不应被使用"):
+        assert message in str(caught.value)
+    contracts.report_setup_contracts()  # 已报出的不重复
+
+
+def test_the_placeholder_a_test_receives_can_only_fail_on():
+    """作用域夹具会原样缓存中止后的占位值。后续用例拿到它后，对它的任何使用都是断言失败，
+    而不是对 None 取属性的 AttributeError（运行器把它当作基础设施错误）。"""
+    placeholder = contracts._Unavailable("boom 不应抛异常")
+    contracts.enter_phase("call")
     for use in (lambda: placeholder.attribute, lambda: placeholder[0], lambda: placeholder(),
                 lambda: list(placeholder), lambda: len(placeholder), lambda: bool(placeholder)):
         with pytest.raises(AssertionError, match="boom 不应抛异常"):
@@ -108,16 +120,10 @@ def test_a_failed_fixture_call_leaves_a_placeholder_that_later_tests_can_only_fa
     with pytest.raises(AssertionError, match="boom 不应抛异常"):
         with placeholder:
             pass
-    contracts.enter_phase("setup")  # 夹具链里再用到它：仍只记录，延后到调用阶段
-    chained = placeholder.attribute
-    assert not chained and list(chained) == [] and len(chained) == 0
-    contracts.enter_phase("call")
-    with pytest.raises(AssertionError, match="boom 不应抛异常"):
-        contracts.report_setup_contracts()
     contracts.enter_phase("call")
 
 
-def test_the_runner_sees_a_fixture_contract_failure_as_a_call_phase_assertion(tmp_path):
+def test_the_runner_sees_fixture_contract_failures_as_call_phase_assertions(tmp_path):
     # 子进程自带 pytest.ini：没有配置文件时 pytest 9 把调用目录当作根目录，并逐级收集
     # %TEMP% 的所有上级目录，其他程序在那里增删条目就会让收集报 FileNotFoundError。
     root = tmp_path / "demo"
@@ -141,6 +147,17 @@ def test_the_runner_sees_a_fixture_contract_failure_as_a_call_phase_assertion(tm
         "    assert False, '夹具失败后用例不应执行'\n"
         "def test_second(shared):\n"
         "    assert shared.attribute == 1\n"
+        "@pytest.fixture\n"
+        "def derived(shared):\n"
+        "    return shared.attribute / 2\n"
+        "def test_third(derived):\n"
+        "    assert derived == 1\n"
+        "@pytest.fixture\n"
+        "def chained():\n"
+        "    first = call(boom)\n"
+        "    return first.attribute / 2\n"
+        "def test_fourth(chained):\n"
+        "    assert False, '夹具失败后用例不应执行'\n"
         "def test_body_contract():\n"
         "    call(boom)\n",
         encoding="utf-8",
@@ -154,7 +171,8 @@ def test_the_runner_sees_a_fixture_contract_failure_as_a_call_phase_assertion(tm
         cwd=root,
     )
     output = run.stdout + run.stderr
-    assert re.search(r"^4 failed in ", run.stdout, re.MULTILINE), output  # 四个用例都是失败（断言），不是报错
+    assert re.search(r"^6 failed in ", run.stdout, re.MULTILINE), output  # 六个用例都是失败（断言），不是报错
     assert "夹具中的契约失败" in output and "boom 不应抛异常，实际抛出 RuntimeError: 被测代码坏了" in output, output
     assert "夹具失败后用例不应执行" not in output, output
-    assert "AttributeError" not in output and " shared " not in output, output  # 作用域夹具的后续用例同样不是报错
+    assert "ERROR at setup" not in output, output
+    assert "AttributeError" not in output and "TypeError" not in output, output  # 夹具里失败调用的结果没有被运算

@@ -26,7 +26,7 @@ def csv(path):
 
 
 def region(**meta):
-    return XPSRegion("C1s", [283, 284, 285], [12, 90, 30], meta=meta)
+    return call(XPSRegion, "C1s", [283, 284, 285], [12, 90, 30], meta=meta)
 
 
 def test_mixed_directory_keeps_all_formats_arrays_and_separate_identity(tmp_path):

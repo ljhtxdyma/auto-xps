@@ -10,9 +10,9 @@
 
 夹具（setup 阶段）里的断言失败不被计数，所以那里的失败先记录下来，文件末尾的 pytest
 钩子（由 conftest 注册为本插件的普通钩子）在用例调用阶段开始时以 AssertionError 报出。
-call 在夹具中失败后返回一个占位值：作用域夹具会把它原样缓存并交给后续用例，那里对它的
-任何使用（取属性、下标、调用、迭代、长度、with）同样是断言失败，而不是对 None 取属性的
-AttributeError。夹具随后的代码不能再依赖这次调用的结果。
+夹具里的第一次契约失败就中止这个夹具：随后的代码不再执行，也就不会拿失败调用的结果去
+运算而在夹具阶段抛出别的异常。夹具的返回值是一个占位值，依赖它的夹具和后续用例对它的
+任何使用（取属性、下标、调用、迭代、长度、with）同样是断言失败。
 """
 from __future__ import annotations
 
@@ -26,8 +26,18 @@ _phase = "setup"
 _setup_failures: list[str] = []
 
 
+class _FixtureAbort(BaseException):
+    """夹具阶段的契约失败：中止所在夹具，由 pytest_fixture_setup 钩子接住。
+
+    不是 Exception 的子类，夹具或被测代码里的 ``except Exception`` 不会把它吞掉。"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
 class _Unavailable:
-    """call()/require() 在夹具阶段失败后的占位返回值；见模块说明。"""
+    """夹具被中止后交给用例的占位值；见模块说明。"""
 
     def __init__(self, message: str) -> None:
         self._message = message
@@ -36,8 +46,8 @@ class _Unavailable:
         return _fail(self._message)
 
     def _refuse_iter(self, *args, **kwargs):
-        _fail(self._message)  # 夹具阶段只记录；调用阶段在这里抛出
-        return iter(())
+        _fail(self._message)
+        return iter(())  # 只有收集和拆除阶段会走到这里
 
     def _refuse_len(self, *args, **kwargs):
         _fail(self._message)
@@ -80,12 +90,14 @@ def _label(function) -> str:
 
 def _fail(message: str, cause: BaseException | None = None):
     with _lock:
-        in_call = _phase == "call"
-        if not in_call:
+        phase = _phase
+        if phase != "call":
             _setup_failures.append(message)
-    if in_call:
+    if phase == "call":
         raise AssertionError(message) from cause
-    return _Unavailable(message)
+    if phase == "setup":
+        raise _FixtureAbort(message) from cause
+    return _Unavailable(message)  # 收集和拆除阶段：只记录
 
 
 def require(condition, message: str):
@@ -125,6 +137,20 @@ def raises(expected, function, *args, match=None, **kwargs):
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
     enter_phase("setup")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    """pytest 自己的夹具实现照常运行。夹具被契约失败中止时，把中止换成占位值并照常登记缓存，
+    夹具机制（缓存、依赖、拆除）按“成功”对待；用例在调用阶段开始时才以断言报出，运行器才计为
+    检出。"""
+    outcome = yield
+    try:
+        outcome.get_result()
+    except _FixtureAbort as abort:
+        placeholder = _Unavailable(abort.message)
+        fixturedef.cached_result = (placeholder, fixturedef.cache_key(request), None)
+        outcome.force_result(placeholder)
 
 
 @pytest.hookimpl(tryfirst=True)
