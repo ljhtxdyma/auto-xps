@@ -18,3 +18,5 @@ tests/test_workspace_inventory.py
 tests/test_quality_gate.py
 tests/test_mutation_isolation.py
 tests/test_publication_guard.py
+tests/test_identifiability.py
+tests/test_textbook_entry_feedback.py
