@@ -12,6 +12,24 @@ from autoxps.core.identifiability import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _normalized_via_public(matrix, names):
+    """经公开入口取得峰值归一矩阵，且保留断言通道（守卫被变异时以断言失败）。
+
+    等价性测试若直接调私有 _normalized_matrix，会让守卫变异以裸 ValueError
+    泄漏，被引擎判为基础设施错误并中止全部剩余变异体。
+    """
+    from autoxps.core import identifiability as mod
+
+    out, error = None, None
+    try:
+        mod.measure_identifiability(matrix, names)  # 触发全部守卫
+        out = mod._normalized_matrix(matrix)
+    except (ValueError, IndexError, np.linalg.LinAlgError) as exc:
+        error = exc
+    assert error is None, f"合法输入被拒绝: {error}"
+    return out
+
+
 def measure(matrix, names):
     """正向调用辅助：合法输入被拒时以 AssertionError 失败而非泄漏 ValueError。
 
@@ -306,7 +324,7 @@ def test_equivalence_fallback_divisor_is_unobservable():
 
     flat = np.full(40, 2.0)
     peak = np.exp(-((np.arange(40) - 20) / 3.0) ** 2)
-    values = mod._normalized_matrix(np.vstack([flat, peak]))
+    values = _normalized_via_public(np.vstack([flat, peak]), ["flat", "peak"])
 
     def corr_with_fallback(k):
         centered = values - values.mean(axis=1, keepdims=True)
@@ -327,7 +345,8 @@ def test_equivalence_column_zeroing_is_symmetry_guard_only():
 
     flat = np.full(40, 2.0)
     peak = np.exp(-((np.arange(40) - 20) / 3.0) ** 2)
-    values = mod._normalized_matrix(np.vstack([flat, peak, peak * 0.5 + 0.1]))
+    values = _normalized_via_public(np.vstack([flat, peak, peak * 0.5 + 0.1]),
+                                   ["flat", "peak", "half"])
     full = mod._pairwise_correlations(values)
     # 构造"只做行置零"的变体矩阵
     row_only = full.copy()
@@ -355,7 +374,8 @@ def test_equivalence_weakest_direction_guard_is_unreachable_for_multi_phase():
 
     for n_phases in (2, 3, 4):
         rng = np.random.default_rng(n_phases)
-        values = mod._normalized_matrix(rng.normal(size=(n_phases, 50)))
+        raw = rng.normal(size=(n_phases, 50)) + 5.0   # 正值，合法参考谱
+        values = _normalized_via_public(raw, [f"p{i}" for i in range(n_phases)])
         u, s, _ = np.linalg.svd(values, full_matrices=False)
         order = np.argsort(np.abs(u[:, len(s) - 1]))[::-1][:2]
         assert len(order) == 2, "多相库下 order 长度恒为 2，守卫不触发"
