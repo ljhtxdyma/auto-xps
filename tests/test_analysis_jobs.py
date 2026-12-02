@@ -1,6 +1,11 @@
 """真实 QThread 的来源、收尾和取消语义。"""
+import os
+import re
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,6 +15,9 @@ from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
 from contracts import call, require
+
+TESTS = Path(__file__).resolve().parent
+ROOT = TESTS.parent
 
 _PENDING = []  # 尚未被测试释放的受控预测器：夹具收尾时统一放行，避免线程留在运行中
 
@@ -29,6 +37,10 @@ def job_window(tmp_path):
     for predictor in _PENDING:
         predictor.release.set()
     _PENDING.clear()
+    # 用例中途失败时队列里可能还有区域：线程结束触发的 _on_analysis_finished 会接着启动下一个，
+    # 那是在收尾阶段新起线程。收尾不得再启动任何任务。
+    win._batch_queue.clear()
+    win._batch_region = None
     worker = win._worker
     if worker is not None:
         worker.requestInterruption()
@@ -241,3 +253,62 @@ def test_open_session_feedback_and_cancel_preserves_existing_data(job_window, tm
         assert len(win._regions) == 2
         if mode == "malformed":
             assert "有效的会话" in win.statusBar().currentMessage()
+
+
+def test_a_failing_test_leaves_no_running_thread_to_abort_the_process(tmp_path):
+    """析构运行中的 QThread 是 Qt 的致命错误：整个进程中止，运行器拿不到任何证据。用例失败时
+    遗留的线程由 conftest 在拆除阶段停稳，这里在子进程里真的这样失败三次：线程没有父对象、
+    父对象是只有局部变量持有的 QObject、父对象是主窗口。"""
+    # 子进程自带 pytest.ini：没有配置文件时 pytest 9 把调用目录当作根目录，并逐级收集
+    # %TEMP% 的所有上级目录，其他程序在那里增删条目就会让收集报 FileNotFoundError。
+    root = tmp_path / "demo"
+    (root / "tests").mkdir(parents=True)
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "tests" / "test_demo.py").write_text(
+        "import time\n"
+        "import autoxps._prelude  # noqa: F401\n"
+        "import pytest\n"
+        "from PySide6.QtCore import QObject, QThread\n"
+        "from PySide6.QtWidgets import QApplication\n"
+        "from autoxps.core.model import XPSRegion\n"
+        "from autoxps.gui.main_window import MainWindow\n"
+        "from autoxps.gui.workers import AnalysisWorker\n"
+        "class Sleeping:\n"
+        "    library = None\n"
+        "    def predict(self, region):\n"
+        "        for _ in range(5000):  # 睡到被打断为止\n"
+        "            if QThread.currentThread().isInterruptionRequested():\n"
+        "                raise RuntimeError('interrupted')\n"
+        "            time.sleep(.01)\n"
+        "@pytest.fixture(scope='module')\n"
+        "def app():\n"
+        "    return QApplication.instance() or QApplication([])\n"
+        "def start(parent=None):\n"
+        "    worker = AnalysisWorker(Sleeping(), XPSRegion('r', [1., 2., 3.], [1., 2., 1.]), parent=parent)\n"
+        "    worker.start()\n"
+        "    time.sleep(.2)\n"
+        "    assert worker.isRunning()\n"
+        "    assert False, '线程仍在运行时用例失败'\n"
+        "def test_unparented(app):\n"
+        "    start()\n"
+        "def test_parented_to_an_object_only_a_local_variable_holds(app):\n"
+        "    start(QObject())\n"
+        "def test_parented_to_a_window(app):\n"
+        "    start(MainWindow())\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
+         "-c", str(root / "pytest.ini"), str(root / "tests")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240,
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join(
+            [str(TESTS), str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]),
+            PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
+        cwd=root,
+    )
+    output = run.stdout + run.stderr
+    assert re.search(r"^3 failed in ", run.stdout, re.MULTILINE), output  # 三个用例都是失败（断言）
+    assert run.returncode == 1, output  # 进程正常结束，没有被 Qt 中止
+    assert len(re.findall(r"^E\s+AssertionError: 线程仍在运行时用例失败$", output, re.MULTILINE)) == 3, output
+    assert "QThread: Destroyed" not in output, output
+    assert "Error calling Python override" not in output and "ERROR at" not in output, output

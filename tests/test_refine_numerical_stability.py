@@ -69,7 +69,7 @@ def test_actual_optimizer_converges_from_recorded_failed_initializations(
         return result
 
     monkeypatch.setattr(refiner.lmfit, "minimize", capture)
-    fitted = refiner.refine(region, library, init_fractions=initial)
+    fitted = call(refiner.refine, region, library, init_fractions=initial)
     assert fitted is not None, [(r.success, r.aborted, r.nfev, r.message) for r in runs]
     assert len(runs) == 1 and runs[0].success and not runs[0].aborted
     assert fitted.fraction_basis == RAW_REFERENCE_BASIS
@@ -86,7 +86,7 @@ def test_aborted_optimizer_remains_none(monkeypatch):
     region, library, initial = measured_case("reference/Cu2p/Cu2O")
     monkeypatch.setattr(refiner.lmfit, "minimize",
                         lambda *args, **kwargs: SimpleNamespace(success=False, aborted=True))
-    assert refiner.refine(region, library, initial) is None
+    assert call(refiner.refine, region, library, initial) is None
 
 
 @pytest.mark.parametrize("case_id", ["reference/Cu2p/Cu2O", "standard/Co3O4/Co2p"])

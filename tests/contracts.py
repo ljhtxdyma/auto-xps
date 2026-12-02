@@ -13,17 +13,33 @@
 夹具里的第一次契约失败就中止这个夹具：随后的代码不再执行，也就不会拿失败调用的结果去
 运算而在夹具阶段抛出别的异常。夹具的返回值是一个占位值，依赖它的夹具和后续用例对它的
 任何使用（取属性、下标、调用、迭代、长度、with）同样是断言失败。
+
+契约让意图明确、消息准确，是测试该有的写法。此外有一条兜底规则，免得一处漏写就中止整轮
+变异：异常的回溯里只要途经了生产代码（项目内、tests/ 之外的帧），就按同一条契约处理——
+调用阶段是断言失败，夹具阶段中止该夹具并交给用例占位值。判断时跳过标准库和第三方库的帧：
+库抛出的异常算不算，取决于调用它的是生产代码还是测试代码。回溯只在测试代码里的异常
+（例如直接对长度不对的结果做运算）仍然是错误，运行器照旧按基础设施错误处理，这类测试
+应先断言结果的形状。
 """
 from __future__ import annotations
 
+import os
 import re
+import sys
 import threading
+import traceback
+from pathlib import Path
 
 import pytest
 
 _lock = threading.Lock()
 _phase = "setup"
 _setup_failures: list[str] = []
+
+_TESTS = Path(os.path.normcase(str(Path(__file__).resolve().parent)))
+_PROJECT = _TESTS.parent
+_STDLIB = tuple(Path(os.path.normcase(str(root))) for root in (sys.base_prefix, sys.base_exec_prefix))
+_LIBRARY_DIRS = {"site-packages", "dist-packages"}
 
 
 class _FixtureAbort(BaseException):
@@ -83,6 +99,32 @@ def report_setup_contracts() -> None:
         raise AssertionError("夹具中的契约失败：\n" + "\n".join(failures))
 
 
+def _frame_kind(filename: str) -> str:
+    """回溯中的一帧属于谁："library"（标准库和第三方库）、"test"（tests/ 下）、"production"
+    （项目内其余位置）或 "other"（项目之外，例如运行器自身）。"""
+    if not os.path.isabs(filename):
+        return "other"  # 冻结模块等没有源文件位置的帧
+    path = Path(os.path.normcase(filename))
+    if _LIBRARY_DIRS.intersection(path.parts) or any(path.is_relative_to(root) for root in _STDLIB):
+        return "library"
+    if path.is_relative_to(_TESTS):
+        return "test"
+    return "production" if path.is_relative_to(_PROJECT) else "other"
+
+
+def through_production(error: BaseException) -> bool:
+    """异常是否途经生产代码：回溯里有项目内、tests/ 之外的帧。"""
+    if isinstance(error, MemoryError):
+        return False  # 环境问题，不是被测代码的行为
+    return any(_frame_kind(frame.f_code.co_filename) == "production"
+               for frame, _ in traceback.walk_tb(error.__traceback__))
+
+
+def _escaped(error: BaseException) -> str:
+    return (f"生产代码把 {type(error).__name__} 留给了用例，这里没有约定它的契约：{error}\n"
+            "不应抛异常的调用写成 call(...)，应抛出的写成 raises(类型, ...)")
+
+
 def _label(function) -> str:
     name = getattr(function, "__name__", None)
     return name or getattr(type(function), "__name__", repr(function))
@@ -139,25 +181,50 @@ def pytest_runtest_setup(item):
     enter_phase("setup")
 
 
+def _hand_over_placeholder(fixturedef, request, outcome, message: str, *, recorded: bool) -> None:
+    """夹具被中止后：记下失败（recorded 为真时 _fail 已经记过），把夹具的返回值换成占位值并照常
+    登记缓存。"""
+    if not recorded:
+        with _lock:
+            _setup_failures.append(message)
+    placeholder = _Unavailable(message)
+    fixturedef.cached_result = (placeholder, fixturedef.cache_key(request), None)
+    outcome.force_result(placeholder)
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_fixture_setup(fixturedef, request):
-    """pytest 自己的夹具实现照常运行。夹具被契约失败中止时，把中止换成占位值并照常登记缓存，
-    夹具机制（缓存、依赖、拆除）按“成功”对待；用例在调用阶段开始时才以断言报出，运行器才计为
-    检出。"""
+    """pytest 自己的夹具实现照常运行。夹具被契约失败中止，或把途经生产代码的异常抛出了夹具
+    （pytest 记下它并重新抛出，本来会成为夹具阶段的错误）时，都换成占位值并照常登记缓存，
+    夹具机制（缓存、依赖、拆除）按“成功”对待；用例在调用阶段开始时才以断言报出，运行器
+    才计为检出。其余异常（测试代码自己的错误、skip、xfail）原样抛出。"""
     outcome = yield
     try:
         outcome.get_result()
     except _FixtureAbort as abort:
-        placeholder = _Unavailable(abort.message)
-        fixturedef.cached_result = (placeholder, fixturedef.cache_key(request), None)
-        outcome.force_result(placeholder)
+        _hand_over_placeholder(fixturedef, request, outcome, abort.message, recorded=True)
+    except (Exception, SystemExit) as error:
+        if through_production(error):
+            _hand_over_placeholder(fixturedef, request, outcome, _escaped(error), recorded=False)
 
 
-@pytest.hookimpl(tryfirst=True)
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_call(item):
-    """夹具阶段的契约失败在调用阶段以 AssertionError 报出，才算变异检出。"""
+    """用例调用阶段。开始时把夹具阶段记录的契约失败以 AssertionError 报出；用例抛出的异常
+    途经了生产代码时换成 AssertionError。两者才算变异检出。
+
+    替换异常用 outcome.force_exception，不在拆除段里 raise（pytest 9 对后者发出
+    PluggyTeardownRaisedWarning）。"""
     enter_phase("call")
     report_setup_contracts()
+    outcome = yield
+    try:
+        outcome.get_result()
+    except (Exception, SystemExit) as error:
+        if through_production(error):
+            assertion = AssertionError(_escaped(error))
+            assertion.__cause__ = error  # 回溯里保留原始异常
+            outcome.force_exception(assertion)
 
 
 @pytest.hookimpl(tryfirst=True)

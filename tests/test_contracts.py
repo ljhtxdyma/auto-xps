@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import contracts
@@ -176,3 +177,85 @@ def test_the_runner_sees_fixture_contract_failures_as_call_phase_assertions(tmp_
     assert "夹具失败后用例不应执行" not in output, output
     assert "ERROR at setup" not in output, output
     assert "AttributeError" not in output and "TypeError" not in output, output  # 夹具里失败调用的结果没有被运算
+
+
+def test_an_exception_is_judged_by_whether_its_traceback_passes_through_production():
+    """兜底规则只认回溯：生产代码抛出的、生产代码调用的库抛出的，算途经生产代码；只在测试
+    代码里抛出的、测试代码直接调用的库抛出的、内存耗尽，不算。"""
+    from autoxps.core.model import XPSRegion
+
+    raised_in_production = contracts.raises(ValueError, XPSRegion, "x", [1.0, 2.0], [1.0])
+    assert contracts.through_production(raised_in_production)
+    raised_by_a_library_production_called = contracts.raises(ValueError, XPSRegion, "x", ["a", "b"], [1.0, 2.0])
+    assert type(raised_by_a_library_production_called) is ValueError
+    assert contracts.through_production(raised_by_a_library_production_called)
+    raised_by_a_library_the_test_called = contracts.raises(TypeError, np.isfinite, np.array(["a"]))
+    assert not contracts.through_production(raised_by_a_library_the_test_called)
+    try:
+        raise KeyError("测试自己的错误")
+    except KeyError as raised_in_the_test:
+        assert not contracts.through_production(raised_in_the_test)
+    starved = MemoryError()
+    starved.__traceback__ = raised_in_production.__traceback__  # 即使回溯在生产代码里
+    assert not contracts.through_production(starved)
+
+
+def test_the_runner_sees_escaped_production_exceptions_as_assertions(tmp_path):
+    """兜底规则在钩子里的效果：没有写契约的调用把异常留给用例、让用例退出程序、或让夹具抛出，
+    运行器看到的都是调用阶段的 AssertionError；测试代码自己的异常保持原来的类型。子进程用
+    一个冒充的生产模块演示，免得为此导入 torch。"""
+    root = tmp_path / "escaped"
+    (root / "tests").mkdir(parents=True)
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "production.py").write_text(
+        "import json\n"
+        "def refuse():\n"
+        "    raise RuntimeError('被测代码坏了')\n"
+        "def leave():\n"
+        "    raise SystemExit(3)\n"
+        "def malformed():\n"
+        "    return json.loads('{')\n",
+        encoding="utf-8",
+    )
+    demo = root / "tests" / "test_demo.py"
+    demo.write_text(
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "import contracts\n"
+        "import production\n"
+        "contracts._TESTS = Path(__file__).resolve().parent  # 冒充的生产模块在本目录之外\n"
+        "contracts._PROJECT = Path(__file__).resolve().parents[1]\n"
+        "@pytest.fixture\n"
+        "def broken():\n"
+        "    return production.refuse()\n"
+        "def test_bare_call_that_raises():\n"
+        "    production.refuse()\n"
+        "def test_bare_call_that_exits():\n"
+        "    production.leave()\n"
+        "def test_bare_call_into_a_library_that_raises():\n"
+        "    production.malformed()\n"
+        "def test_fixture_with_a_bare_call_that_raises(broken):\n"
+        "    assert False, '夹具失败后用例不应执行'\n"
+        "def test_the_tests_own_exception_keeps_its_type():\n"
+        "    raise KeyError('测试自己的错误')\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "contracts",
+         "-c", str(root / "pytest.ini"), str(demo)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(TESTS), str(root), os.environ.get("PYTHONPATH", "")]),
+                 PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
+        cwd=root,
+    )
+    output = run.stdout + run.stderr
+    assert re.search(r"^5 failed in ", run.stdout, re.MULTILINE), output  # 五个用例都是失败，不是报错
+    for expected in ("AssertionError: 生产代码把 RuntimeError 留给了用例",
+                     "AssertionError: 生产代码把 SystemExit 留给了用例",
+                     "AssertionError: 生产代码把 JSONDecodeError 留给了用例",
+                     "夹具中的契约失败",
+                     "KeyError: '测试自己的错误'"):
+        assert expected in output, output
+    assert "生产代码把 KeyError" not in output, output
+    assert "夹具失败后用例不应执行" not in output, output
+    assert "ERROR at setup" not in output, output

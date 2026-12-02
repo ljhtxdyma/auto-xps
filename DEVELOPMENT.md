@@ -62,6 +62,8 @@ git push -u origin HEAD
 
 变异引擎只把用例调用阶段的 `AssertionError` 计为检出。被测代码抛出的其他异常不计检出，还会按基础设施错误中止整个运行；`with pytest.raises(...)` 的“未抛出”同样不计检出。因此测试对生产代码的直接调用写成契约（`tests/contracts.py`）：`call(function, *args)` 约定不抛异常，`raises(ValueError, function, *args, match=...)` 约定抛出异常并代替 `with pytest.raises`，`require(condition, message)` 断言界面动作已生效（界面多把失败转成状态栏提示而不抛异常）。测试函数和测试方法、夹具、辅助函数和直接调用的嵌套函数里，对 `autoxps` 函数与类的调用、对生产类名的调用（`ReferenceLibrary.load(...)`）、对生产对象私有方法的调用（`win._on_export_clicked()`）都写成 `call(...)`；按条件查找写成 `call(next, (r for r in items if ...))`，读取变异后可能缺失的结果键、下标或属性写成 `call(getitem, result, "fractions")` 或 `call(getattr, predictor, "library")`。`call(...)` 的参数里的生产调用同样写成契约（`call(f, call(g, x))`），参数在用例的调用阶段求值，那里的异常同样会漏出。`with pytest.raises(...)` 块和带 `except` 的 `try` 块里的调用不改写，那里的异常本是预期；传给 `raises` 的 `lambda` 和嵌套函数、`call(next, (... for ... in ...))` 里的生成式是被测对象，改写会把预期异常变成断言失败，也不改写；其余推导式立即求值，其中的调用同样改写。夹具中的第一次契约失败就中止这个夹具，并延后到用例调用阶段以断言报出；夹具的返回值是一个占位值，依赖它的夹具和后续用例对它的任何使用也都是断言失败。
 
+契约让意图明确，但漏写一处不该中止整轮变异，所以 `tests/contracts.py` 的钩子另有一条兜底规则：异常的回溯里只要途经了生产代码（项目内、`tests/` 之外的帧），就按同一条契约处理——用例调用阶段计为断言失败，夹具阶段中止该夹具并交给用例占位值。判断时跳过标准库和第三方库的帧，库抛出的异常算不算取决于调用它的是生产代码还是测试代码。回溯只在测试代码里的异常不算，例如直接对变异后长度不对的结果做运算；这类测试要先断言结果的形状（`require(mixed.shape == grid.shape, "...")`）或把该运算写成 `call(...)`，否则运行器仍按基础设施错误中止。测试启动的分析线程由 `tests/conftest.py` 登记，每例的拆除阶段先停稳仍在运行的线程，再收尾夹具：析构运行中的 `QThread` 是 Qt 的致命错误，会让整个测试进程中止，运行器因此拿不到任何证据。
+
 ## 目录与数据边界
 
 | 目录 | 职责与维护要求 |

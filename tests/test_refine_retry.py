@@ -62,7 +62,7 @@ def test_real_float64_co3o4_recovers_after_primary_budget_exhaustion(monkeypatch
         return result
 
     monkeypatch.setattr(refiner.lmfit, "minimize", capture)
-    fitted = refiner.refine(region, library, initial)
+    fitted = call(refiner.refine, region, library, initial)
     assert len(runs) == 2, [(r.method, r.success, r.aborted, r.nfev) for r in runs]
     assert inputs[0][0] == inputs[1][0]  # 原初值，非耗尽时停留的参数。
     assert inputs[0][1] == {"method": "leastsq", "max_nfev": 16000}

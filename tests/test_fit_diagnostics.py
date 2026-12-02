@@ -201,7 +201,7 @@ def test_refinement_bound_hits_exclude_fractions_and_expressions():
 
 
 def test_legacy_refine_result_construction_has_no_diagnostics():
-    result = refiner.RefineResult(["one"], np.array([1.]), 0., 0., 1.,
+    result = call(refiner.RefineResult, ["one"], np.array([1.]), 0., 0., 1.,
                                   np.ones(3), np.arange(3))
     assert result.diagnostics is None
 
@@ -233,7 +233,7 @@ def test_refine_measures_masked_model_residual_without_changing_prior_outputs(mo
 
     monkeypatch.setattr(refiner, "_phase_stack", model_with_unmeasured_outliers)
     monkeypatch.setattr(refiner, "measure_fit_diagnostics", capture_measurement)
-    result = refiner.refine(region, library)
+    result = call(refiner.refine, region, library)
     y = region.resample_onto(grid).counts
     y_norm = y / y.max()
     mask = (grid >= region.be[0]) & (grid <= region.be[-1])

@@ -9,7 +9,7 @@ from autoxps.fit.backgrounds import shirley_background
 from autoxps.fit.refine import RefineResult, refine
 from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.sim.augment import broaden, shift_x
-from contracts import call, raises
+from contracts import call, raises, require
 
 REFS = Path(__file__).parents[1] / "data" / "references"
 STEP = 0.1
@@ -37,6 +37,7 @@ def test_refine_recovers_known_mixture(library):
     matrix = matrix / matrix.max(axis=1, keepdims=True)
     truth = np.array([0.2, 0.5, 0.3])
     clean = matrix.T @ truth
+    require(clean.shape == grid.shape, "混合谱应与参考网格同长")
     clean = call(shift_x, call(broaden, clean, STEP, 0.6), 1.2, STEP)  # 已知漂移+展宽
     y = clean + 0.05 + 0.03 * np.linspace(0, 1, 701)  # 底与线性
     region = call(XPSRegion, name="synthetic", be=grid, counts=y * 1000.0)
@@ -109,7 +110,9 @@ def test_refine_rejects_tiny_overlap(library):
 def mixture(library, weights=(0.3, 0.4, 0.3)):
     """按权重混合峰归一参考谱，返回落在参考网格上的合成谱。"""
     matrix = library.matrix() / library.matrix().max(axis=1, keepdims=True)
-    return matrix.T @ np.asarray(weights)
+    mixed = matrix.T @ np.asarray(weights)
+    require(mixed.shape == library.grid.shape, "混合谱应与参考网格同长")  # 长度不对时，调用方在测试代码里的运算会抛 ValueError
+    return mixed
 
 
 @pytest.mark.parametrize("points,accepted", [(50, True), (49, False)])
@@ -150,7 +153,7 @@ def test_model_curve_is_the_phase_sum_plus_a_linear_background_consistent_with_r
     result = call(refine, region, library)
     assert result is not None, "带线性本底的合成谱应能精修"
     xn = np.linspace(0.0, 1.0, len(grid))
-    background = result.model_curve - sum(curve for _, curve in result.phase_curves)
+    background = call(np.subtract, result.model_curve, sum(curve for _, curve in result.phase_curves))
     slope, intercept = np.polyfit(xn, background, 1)
     assert abs(slope) > 0.01, "合成谱带线性本底，拟合本底的斜率不应为 0"
     np.testing.assert_allclose(background, intercept + slope * xn, atol=1e-9)

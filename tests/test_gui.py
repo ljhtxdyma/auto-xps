@@ -203,8 +203,6 @@ def test_analyze_button_full_path(qapp, tmp_path, monkeypatch):
 
 def test_worker_runs_prediction(qapp, tmp_path):
     """完整链路：训练迷你模型 → PhasePredictor → AnalysisWorker 信号。"""
-    import time
-
     from PySide6.QtCore import QCoreApplication
 
     from autoxps.knowledge.library import ReferenceLibrary
@@ -222,12 +220,17 @@ def test_worker_runs_prediction(qapp, tmp_path):
     region = call(sniff_and_import, DATA / "CoOx.json")[0]
     worker = call(AnalysisWorker, predictor, region)
     got: dict = {}
-    worker.finished_ok.connect(lambda r: got.update(r))
-    worker.failed.connect(lambda m: pytest.fail(f"worker 失败: {m}"))
+    failures: list[str] = []
+    worker.finished_ok.connect(got.update)
+    worker.failed.connect(failures.append)  # 不在槽里 pytest.fail：Qt 只打印槽里的异常，不会让它回到用例
     worker.start()
-    deadline = time.time() + 30
-    while not got and time.time() < deadline:
-        QCoreApplication.processEvents()
+    try:
+        assert worker.wait(60000), "后台分析线程没有在 60 秒内结束"
+    finally:
+        if worker.isRunning():  # 断言失败时线程还在运行：先请求停止，conftest 在拆除阶段等它结束
+            worker.requestInterruption()
+    QCoreApplication.processEvents()  # 信号排队投递到主线程的槽
+    assert not failures, failures
     assert got
     assert len(got["fractions"]) == 3
     assert abs(sum(got["fractions"]) - 1.0) < 1e-4
@@ -322,7 +325,7 @@ def _fake_refined(region):
     from types import SimpleNamespace
 
     grid = np.linspace(region.be.min() - 5.0, region.be.max() + 5.0, 200)
-    curve = np.interp(grid, region.be, region.counts) / float(region.counts.max())
+    curve = call(np.interp, grid, region.be, region.counts) / float(region.counts.max())
     return SimpleNamespace(
         grid=grid,
         model_curve=curve,
