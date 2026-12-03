@@ -1,5 +1,6 @@
 """真实 VAMAS MAP 导入的精确坐标身份，不通过模拟解析器绕过文件格式。"""
 import json
+from operator import getitem
 from pathlib import Path
 
 import pytest
@@ -46,10 +47,11 @@ def test_map_equivalent_coordinates_share_identity_across_orbitals(tmp_path):
     assert call(sample_key, first) == call(sample_key, second)
     assert call(sample_key, first) == call(source_sample_key, path, "vamas-map", "sample A", "1e0", "0")
     for region, x, y in [(first, "1", "-0"), (second, "1.0", "+0.000e999")]:
-        assert region.meta["vamas_mode"] == "MAP"
-        assert region.meta["vamas_sample_id"] == "sample A"
-        assert region.meta["map_x"] == x and region.meta["map_y"] == y
-        assert region.meta["group"] == "sample A"
+        assert call(getitem, region.meta, "vamas_mode") == "MAP"
+        assert call(getitem, region.meta, "vamas_sample_id") == "sample A"
+        assert call(getitem, region.meta, "map_x") == x
+        assert call(getitem, region.meta, "map_y") == y
+        assert call(getitem, region.meta, "group") == "sample A"
         identity = call(sample_key, region)
         assert call(sample_key, call(bind_source, region, path)) == identity
 
@@ -73,7 +75,7 @@ def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
     first, second, equivalent = call(read_vamas, path)
     assert call(sample_key, first) != call(sample_key, second)
     assert call(sample_key, first) == call(sample_key, equivalent)
-    assert first.meta["map_x"] == x1
+    assert call(getitem, first.meta, "map_x") == x1
 
 
 @pytest.mark.parametrize("x1,x2", [("1e999999999", "10e999999998"),
@@ -85,7 +87,7 @@ def test_map_extreme_exponents_are_compact_and_exact(tmp_path, x1, x2):
     assert call(sample_key, first) == call(sample_key, equivalent)
     coordinates = json.loads(call(sample_key, first).removeprefix("sample:"))[-2:]
     assert len(coordinates[0]) < 20
-    assert first.meta["map_x"] == x1
+    assert call(getitem, first.meta, "map_x") == x1
 
 
 @pytest.mark.parametrize("invalid", ["NaN", "sNaN", "Infinity", "-Inf", "", "missing"])
@@ -111,11 +113,13 @@ def test_norm_import_keeps_legacy_metadata_and_group_identity(tmp_path):
     imported = call(sniff_and_import, path)
     assert call(sample_key, imported[0]) == call(sample_key, imported[1])
     assert call(sample_key, imported[0]) != call(sample_key, imported[2])
-    assert second.meta["group"] == "A" and other.meta["group"] == "B"
+    assert call(getitem, second.meta, "group") == "A"
+    assert call(getitem, other.meta, "group") == "B"
 
 
 def test_existing_real_map_fixture_imports_with_position_identity():
     regions = call(read_vamas, Path(__file__).parent / "data" / "bam_jrc620001.vms")
     assert len(regions) == 13
-    assert all(region.meta["vamas_mode"] == "MAP" for region in regions)
-    assert all(region.meta["map_x"] and region.meta["map_y"] for region in regions)
+    for region in regions:
+        assert call(getitem, region.meta, "vamas_mode") == "MAP"
+        assert call(getitem, region.meta, "map_x") and call(getitem, region.meta, "map_y")
