@@ -298,6 +298,28 @@ def test_mutation_subset_script_resumes_from_its_journal(subset, tmp_path, capsy
     assert "之前的结论不再沿用" in output and "[killed]" in output
 
 
+def test_mutation_subset_journal_merges_what_another_process_recorded(subset, tmp_path):
+    """两个进程在同一棵源码树上跑不同的模块时共用一个结论文件：写入时并入对方
+    已记下的结论，不互相覆盖；源码树变了的旧结论不并入，写坏的文件当作没有。"""
+    subset.JOURNAL = tmp_path / "build" / "mutation-subset.json"
+    first = {("src/a.py", "x", "1"): "killed"}
+    subset.save_journal("tree", first)
+    other = json.loads(subset.JOURNAL.read_text(encoding="utf-8"))
+    other["decisions"].append(["src/b.py", "y", "2", "killed"])
+    subset.JOURNAL.write_text(json.dumps(other), encoding="utf-8")  # 另一个进程的写入
+    mine = {("src/a.py", "z", "3"): "killed"}
+    subset.save_journal("tree", mine)
+    assert sorted(mine) == [("src/a.py", "x", "1"), ("src/a.py", "z", "3"), ("src/b.py", "y", "2")]
+    stored, decisions = subset.read_journal()
+    assert stored == "tree" and decisions == mine
+    fresh = {("src/c.py", "w", "4"): "killed"}
+    subset.save_journal("another tree", fresh)
+    assert len(fresh) == 1 and subset.load_journal("another tree") == fresh
+    assert subset.load_journal("tree") == {}  # 源码树变了：不沿用
+    subset.JOURNAL.write_text('{"fingerprint": "tree", "decisi', encoding="utf-8")  # 写到一半断电
+    assert subset.load_journal("tree") == {}
+
+
 def five_mutants(subset, source):
     labels = [label for label, _ in subset.run_checks.make_mutants(source.read_text(encoding="utf-8"))]
     assert len(labels) == 5

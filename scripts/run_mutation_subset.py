@@ -13,6 +13,8 @@
 
 中断后重跑同一条命令即可续跑：每个变异体的结论一得出就记入 build/mutation-subset.json，
 重跑时只跑还没有结论的个体。结论只在源码、测试、数据和引擎与上次逐字节相同时沿用。
+两个进程可以在同一棵源码树上同时跑不同的模块（例如一路默认子集、一路改动的模块），
+它们共用这个文件，各自的结论不会互相覆盖。
 引擎按墙钟时间给每个子进程 300 秒，电脑睡眠、合盖待机或机器被别的任务占满时，正在跑
 的个体会超时；这种超时最多重跑 RETRIES 次。其余基础设施错误（泄漏的线程、快照外的
 导入、子进程崩溃）与存活体一样只看一次就判失败。Ctrl+C 可随时中断，已得出的结论保留。
@@ -78,23 +80,35 @@ def fingerprint(engine) -> str:
     return mark.hexdigest()
 
 
-def load_journal(mark: str) -> dict:
-    """上次运行留下的结论 {（文件, 标签, 变异后源码摘要）: 状态}；源码树变了就不沿用。"""
-    if not JOURNAL.exists():
-        return {}
+def read_journal():
+    """结论文件里的 (源码树指纹, {（文件, 标签, 变异后源码摘要）: 状态})；没有、写坏或正被
+    另一个进程替换时为 (None, {})。"""
     try:
         journal = json.loads(JOURNAL.read_text(encoding="utf-8"))
-    except ValueError:  # 写到一半断电
-        return {}
-    if journal.get("fingerprint") != mark:
+        return journal["fingerprint"], {tuple(row[:3]): row[3] for row in journal["decisions"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, {}
+
+
+def load_journal(mark: str) -> dict:
+    """上次运行留下的结论；源码树变了就不沿用。"""
+    stored, decisions = read_journal()
+    if stored is not None and stored != mark:
         print("源码、测试、数据或引擎自上次运行后有改动，之前的结论不再沿用。")
         return {}
-    return {tuple(row[:3]): row[3] for row in journal["decisions"]}
+    return decisions if stored == mark else {}
 
 
 def save_journal(mark: str, decided: dict) -> None:
+    """整体替换结论文件。两个进程可以在同一棵源码树上同时跑不同的模块，它们共用这个
+    文件：写入前先并入文件里已有的结论（自己的新证据优先），对方的下一次写入也会
+    把这一份带回去。"""
+    stored, on_disk = read_journal()
+    if stored == mark:
+        for key, status in on_disk.items():
+            decided.setdefault(key, status)
     JOURNAL.parent.mkdir(parents=True, exist_ok=True)
-    temporary = JOURNAL.with_suffix(".tmp")
+    temporary = JOURNAL.with_name(f"{JOURNAL.name}.{os.getpid()}.tmp")
     rows = sorted([*key, status] for key, status in decided.items())
     temporary.write_text(json.dumps({"fingerprint": mark, "decisions": rows}, ensure_ascii=False),
                          encoding="utf-8")
