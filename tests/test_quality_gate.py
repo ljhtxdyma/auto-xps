@@ -210,6 +210,175 @@ def test_mutation_subset_script_runs_only_requested_modules():
             del sys.modules[name]
 
 
+@pytest.fixture
+def subset():
+    saved_path, saved_modules = list(sys.path), dict(sys.modules)
+    spec = importlib.util.spec_from_file_location(
+        "mutation_subset_under_test", ROOT / "scripts/run_mutation_subset.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    yield module
+    sys.path[:] = saved_path
+    for name in set(sys.modules) - set(saved_modules):
+        del sys.modules[name]
+
+
+def tiny_project(subset, tmp_path, source="def answer():\n    return 4\n"):
+    """最小的可变异项目（同 tests/test_mutation_isolation.py）；脚本的根目录和
+    结论日志都指向这个临时目录。"""
+    path = tmp_path / "src/tiny.py"
+    path.parent.mkdir()
+    path.write_text(source, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_value.py").write_text(
+        "from tiny import answer\ndef test_value():\n    assert answer() == 4\n", encoding="utf-8")
+    (tmp_path / "quality").mkdir()
+    shutil.copyfile(ROOT / "quality/mutation.py", tmp_path / "quality/mutation.py")
+    subset.ROOT = tmp_path
+    subset.JOURNAL = tmp_path / "build" / "mutation-subset.json"
+    return path
+
+
+PASSED = {"status": "passed", "errors": []}
+KILLED = {"status": "killed", "errors": [], "assertion_failures": ["tests/test_value.py::test_value"]}
+SURVIVOR = {"status": "passed", "errors": []}
+TIMEOUT = {"status": "infrastructure_error", "errors": ["Timed out after 300 seconds"]}
+LEAK = {"status": "infrastructure_error",
+        "errors": ["call error: tests/test_value.py::test_value: RuntimeError"]}
+INTERRUPT = "interrupt"
+
+
+class FakeEngine:
+    """按剧本逐轮给出结果的假引擎：`_ignore` 与真引擎同名同义（至少同样忽略
+    build/，结论日志在那里），状态行的打印格式也与真引擎一致。"""
+
+    def __init__(self, rounds):
+        self.rounds, self.submitted = list(rounds), []
+
+    _ignore = staticmethod(lambda directory, names: set(names) & {"build"})
+
+    def run_isolated(self, root, cfg, files, make_mutants):
+        labels = [label for file in files
+                  for label, _ in make_mutants(file.read_text(encoding="utf-8"))]
+        self.submitted.append(labels)
+        baseline, *rows = self.rounds.pop(0)
+        report = {"baseline": baseline, "errors": [], "mutants": []}
+        if baseline["status"] != "passed":
+            report["errors"].append("Isolated baseline did not pass")
+        for label, row in zip(labels, rows):
+            if row is INTERRUPT:
+                raise KeyboardInterrupt
+            print(f"  [{row['status']}] src\\tiny.py: {label}", flush=True)
+            report["mutants"].append(dict(row, file="src/tiny.py", mutation=label))
+            if row["status"] == "infrastructure_error":
+                report["errors"].append("Mutation infrastructure failed")
+                break
+        return report
+
+
+def test_mutation_subset_script_resumes_from_its_journal(subset, tmp_path, capsys):
+    """结论一得出就落盘：同一棵源码树上的第二次运行只沿用，不再跑引擎；
+    源码一变，旧结论作废，重新跑。"""
+    source = tiny_project(subset, tmp_path)
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "MUTATION_SUBSET: PASS" in output and "[killed]" in output
+    journal = json.loads(subset.JOURNAL.read_text(encoding="utf-8"))
+    assert [row[3] for row in journal["decisions"]] == ["killed"]
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "[killed]" not in output and "1 个在同一棵源码树上已有结论" in output
+    assert "Isolated mutations: 1, assertion kills: 1（其中 1 个沿用之前的结论）" in output
+    assert "MUTATION_SUBSET: PASS" in output
+    source.write_text("def answer():\n    return 5\n", encoding="utf-8")
+    (tmp_path / "tests/test_value.py").write_text(
+        "from tiny import answer\ndef test_value():\n    assert answer() == 5\n", encoding="utf-8")
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "之前的结论不再沿用" in output and "[killed]" in output
+
+
+def five_mutants(subset, source):
+    labels = [label for label, _ in subset.run_checks.make_mutants(source.read_text(encoding="utf-8"))]
+    assert len(labels) == 5
+    return labels
+
+
+def test_mutation_subset_script_retries_only_timeouts_and_only_what_is_undecided(
+        subset, tmp_path, capsys, monkeypatch):
+    """超时（电脑睡眠、机器被占用）只重跑超时的那一个，已得出的结论不重跑。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, KILLED, TIMEOUT], [PASSED, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "[重跑 1/2]" in output
+    assert "Isolated mutations: 5, assertion kills: 5" in output and "MUTATION_SUBSET: PASS" in output
+    assert engine.submitted == [labels, labels[2:]]
+
+
+def test_mutation_subset_script_retries_a_timed_out_baseline(subset, tmp_path, monkeypatch):
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[TIMEOUT], [PASSED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 0
+    assert len(engine.submitted) == 2
+
+
+def test_mutation_subset_script_does_not_retry_other_infrastructure_errors(
+        subset, tmp_path, capsys, monkeypatch):
+    """泄漏之类的错误一次即判失败；重跑命令时沿用已有的结论，但不重试它。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, LEAK], [PASSED, LEAK]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert "[重跑" not in output and "RuntimeError" in output
+    assert "[FAIL] Mutation stage: baseline, survivor, or infrastructure failure" in output
+    assert "Isolated mutations: 5, assertion kills: 1" in output and "MUTATION_SUBSET: FAIL" in output
+    assert subset.main([str(source)]) == 1
+    assert engine.submitted == [labels, labels[1:]]
+
+
+def test_mutation_subset_script_reports_survivors_after_running_the_rest(
+        subset, tmp_path, capsys, monkeypatch):
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, SURVIVOR, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert len(engine.submitted) == 1
+    assert f"[FAIL] 存活变异体: src/tiny.py: {labels[1]}" in output
+    assert "Isolated mutations: 5, assertion kills: 4" in output and "MUTATION_SUBSET: FAIL" in output
+
+
+def test_mutation_subset_script_stops_after_repeated_timeouts(subset, tmp_path, capsys, monkeypatch):
+    """真把测试拖死的个体每次都超时：重跑 RETRIES 次后照样判失败。"""
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[PASSED, TIMEOUT]] * (subset.RETRIES + 1))
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert len(engine.submitted) == subset.RETRIES + 1
+    assert "Timed out after 300 seconds" in output and "MUTATION_SUBSET: FAIL" in output
+
+
+def test_mutation_subset_script_keeps_decisions_made_before_an_interrupt(
+        subset, tmp_path, capsys, monkeypatch):
+    """Ctrl+C 打断：已经得出的结论保留，重跑同一条命令从中断处继续。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, KILLED, INTERRUPT], [PASSED, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 130
+    assert "[中断]" in capsys.readouterr().out
+    assert subset.main([str(source)]) == 0
+    assert engine.submitted == [labels, labels[2:]]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")
 def test_cmd_without_venv_reports_in_ascii(tmp_path):
     """无 .venv 的克隆：check.cmd 必须自己给出 ASCII 英文提示并以 2 退出，
