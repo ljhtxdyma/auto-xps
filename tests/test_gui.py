@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from autoxps.core.importers import sniff_and_import
-from contracts import call, raises
+from contracts import call, child_environment, raises, require
 
 DATA = Path(__file__).parent / "data"
 
@@ -25,9 +25,11 @@ def _window(qapp):
 
 
 def load(win, path, expected):
-    """导入并确认谱数：界面把导入失败转成状态栏提示而不抛异常，必须断言动作已生效。"""
+    """导入并确认谱数：界面把导入失败转成状态栏提示而不抛异常，必须断言动作已生效。
+    标签页也一并确认：每条谱一页，外加日志页；页面被误删时在这里报出，而不是在用例里对空页取属性。"""
     call(win.load_file, path)
     assert len(win._regions) == expected, f"导入 {Path(path).name} 后应有 {expected} 条谱，实际 {len(win._regions)}"
+    assert win._tabs.count() == expected + 1, f"导入 {Path(path).name} 后应有 {expected + 1} 个标签页，实际 {win._tabs.count()}"
 
 
 def test_window_loads_csv_and_shows_region(qapp, tmp_path):
@@ -300,19 +302,20 @@ def test_main_entry_cold_start_subprocess(tmp_path):
 
     data = tmp_path / "s.csv"
     data.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    env = dict(
-        __import__("os").environ,
-        AUTOXPS_EXIT_AFTER_SHOW="1",
-        QT_QPA_PLATFORM="offscreen",
-    )
+    # 子进程跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区
+    env = child_environment(AUTOXPS_EXIT_AFTER_SHOW="1", QT_QPA_PLATFORM="offscreen")
     import time
 
     t0 = time.perf_counter()
-    proc = subprocess.run(
-        [sys.executable, "-m", "autoxps", str(data)],
-        capture_output=True, text=True, cwd=Path(__file__).parents[1], env=env,
-        timeout=120,
-    )
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "autoxps", str(data)],
+            capture_output=True, text=True, cwd=Path(__file__).parents[1], env=env,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as expired:
+        proc = None
+        require(False, f"入口在 {expired.timeout:g} 秒内没有退出（例如开场画面的停留循环没有结束）")
     elapsed = time.perf_counter() - t0
     assert proc.returncode == 0, proc.stderr[-800:]
     # 科学栈真实加载过（torch/lmfit/Qt 导入地板 ≥5s）——

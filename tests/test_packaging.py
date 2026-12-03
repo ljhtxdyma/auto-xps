@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from contracts import call
+from contracts import call, child_environment, raises, require
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "data" / "assets"
@@ -169,25 +169,31 @@ def test_main_entry_probe_report(tmp_path):
 
 def test_main_entry_probe_subprocess_with_file(tmp_path):
     """子进程探针：带数据文件冷启动，断言退出码 0 且文件真的被加载。"""
-    import os
     import subprocess
     import sys as _sys
 
     data = tmp_path / "s.csv"
     data.write_text("780.0,100\n780.5,260\n781.0,120\n", encoding="utf-8")
     probe = tmp_path / "probe.json"
-    env = dict(
-        os.environ,
+    # 子进程跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区
+    env = child_environment(
         AUTOXPS_PROBE=str(probe),
         AUTOXPS_VERIFY_RUNTIME="1",
         QT_QPA_PLATFORM="offscreen",
     )
-    proc = subprocess.run(
-        [_sys.executable, "-m", "autoxps", str(data)],
-        capture_output=True, text=True, cwd=ROOT, env=env, timeout=180,
-    )
+    try:
+        proc = subprocess.run(
+            [_sys.executable, "-m", "autoxps", str(data)],
+            capture_output=True, text=True, cwd=ROOT, env=env, timeout=180,
+        )
+    except subprocess.TimeoutExpired as expired:
+        proc = None
+        require(False, f"入口在 {expired.timeout:g} 秒内没有退出（例如开场画面的停留循环没有结束）")
     assert proc.returncode == 0, proc.stderr[-2000:]
+    require(probe.is_file(), "入口应写出探针报告")  # 入口没有真的启动时在这里报出，不是 FileNotFoundError
     report = json.loads(probe.read_text(encoding="utf-8"))
+    for key in ("frozen", "passed", "loaded", "maximized", "splash_ms", "runtime"):
+        require(key in report, f"探针报告应含 {key}")  # 缺项时按断言报出，不是 KeyError
     assert report["frozen"] is False
     assert report["passed"] is True
     assert report["runtime"]["passed"] is True
@@ -200,6 +206,32 @@ def test_main_entry_probe_subprocess_with_file(tmp_path):
     assert 2950 <= report["splash_ms"] < 60000, (
         "开场画面应保底可见 ≥3s，且时长是真实差值（非溢出/错算）"
     )
+
+
+def test_probe_mode_exit_code_and_verdict_combination(monkeypatch, tmp_path):
+    """探针模式的退出码是验收脚本的依据：报告通过才写 0，否则写 1。判定要求资产与运行环境检查
+    都通过——运行环境通过不能抵消资产缺失，资产齐全也不能抵消运行环境失败。"""
+    from autoxps import __main__ as entry
+    from autoxps import runtime_probe
+
+    monkeypatch.setenv("AUTOXPS_PROBE", str(tmp_path / "probe.json"))
+    monkeypatch.setattr(entry, "_write_probe", lambda path, window, seconds: {"passed": True})
+    assert raises(SystemExit, entry._post_show, None, .1).code == 0
+    monkeypatch.setattr(entry, "_write_probe", lambda path, window, seconds: {"passed": False})
+    assert raises(SystemExit, entry._post_show, None, .1).code == 1
+    monkeypatch.setenv("AUTOXPS_VERIFY_RUNTIME", "1")
+    monkeypatch.setattr(runtime_probe, "collect_runtime_checks", lambda: {"passed": True})
+    report = {"passed": False}
+    call(entry._add_runtime_probe, report)
+    assert report["passed"] is False
+    monkeypatch.setattr(runtime_probe, "collect_runtime_checks", lambda: {"passed": False})
+    report = {"passed": True}
+    call(entry._add_runtime_probe, report)
+    assert report["passed"] is False
+    monkeypatch.delenv("AUTOXPS_VERIFY_RUNTIME")
+    report = {"passed": False}
+    call(entry._add_runtime_probe, report)
+    assert report == {"passed": False}  # 没要求运行环境检查时不改动判定
 
 
 def test_prelude_hardens_six_for_shiboken():

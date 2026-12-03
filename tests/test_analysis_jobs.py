@@ -14,7 +14,7 @@ from shiboken6 import isValid
 from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
-from contracts import call, require
+from contracts import call, child_environment, require
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -31,6 +31,7 @@ def job_window(tmp_path):
         np.savetxt(path, np.column_stack((np.arange(705, 710), [1, 2, 4, 2, 1])), delimiter=",")
         call(win.load_file, path)
     require(len(win._regions) == 2, "夹具导入的两条谱应全部进入工作区")  # 失败由 conftest 在调用阶段以断言报出
+    require(win._tabs.count() == 3, "夹具导入后应有两个区域页和日志页")  # 区域页被误删时用例对空页取属性
     win._tabs.setCurrentIndex(0)
     _PENDING.clear()
     yield win
@@ -99,7 +100,9 @@ def test_background_completion_keeps_source_after_tab_switch(job_window, existin
         assert (id(b) in win._analyses) is existing
         assert win.current_table().rowCount() == (1 if existing else 0)
         win._tabs.setCurrentIndex(0)
-        assert win.current_table().item(0, 0).text() == "iron"
+        row = call(call(win.current_table).item, 0, 0)
+        require(row is not None, "分析完成后当前表格应有第一行")
+        assert row.text() == "iron"
         assert "_source_region" not in win._analyses[id(a)]
     finally:
         predictor.release.set()
@@ -297,13 +300,14 @@ def test_a_failing_test_leaves_no_running_thread_to_abort_the_process(tmp_path):
         "    start(MainWindow())\n",
         encoding="utf-8",
     )
+    # 子进程跑本进程导入的那份源码（隔离变异运行器下是快照）；测试目录排在最前，`-p conftest` 才找得到。
+    env = child_environment(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env["PYTHONPATH"] = os.pathsep.join([str(TESTS), env["PYTHONPATH"]])
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "conftest",
          "-c", str(root / "pytest.ini"), str(root / "tests")],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240,
-        env=dict(os.environ, PYTHONPATH=os.pathsep.join(
-            [str(TESTS), str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]),
-            PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
+        env=env,
         cwd=root,
     )
     output = run.stdout + run.stderr

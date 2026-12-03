@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,7 +22,7 @@ from autoxps.gui import main_window as mw
 from autoxps.gui.workspace import restore_workspace, snapshot_state
 from autoxps.ml.families import MODEL_FAMILIES
 from autoxps.ml.predict import PhasePredictor
-from contracts import call, raises, require
+from contracts import call, child_environment, raises, require
 
 
 @pytest.fixture(scope="module")
@@ -40,6 +39,7 @@ def window(qapp, tmp_path):
                    delimiter=",")
         call(win.load_file, path)
     require(len(win._regions) == 2, "夹具导入的两条谱应全部进入工作区")  # 失败由 conftest 在调用阶段以断言报出
+    require(win._tabs.count() == 3, "夹具导入后应有两个区域页和日志页")  # 区域页被误删时用例对空页取属性
     win.show()
     qapp.processEvents()
     yield win
@@ -77,14 +77,14 @@ def test_settings_real_ini_persists_across_processes(tmp_path, monkeypatch, use_
     assert settings.status() == QSettings.NoError
     assert settings.format() == QSettings.IniFormat and not settings.fallbacksEnabled()
     assert Path(settings.fileName()) == settings_path and settings_path.is_file()
-    # 新解释器必须从磁盘回读；没有注入任何 QSettings mock 或缓存。
+    # 新解释器必须从磁盘回读；没有注入任何 QSettings mock 或缓存。子进程跑本进程导入的那份源码。
     code = (
         "import json; import autoxps._prelude; "
         "from autoxps.gui.main_window import _last_open_dir, _settings; "
         "print(json.dumps({'directory': _last_open_dir(), 'settings': _settings().fileName()}))"
     )
-    process = subprocess.run([sys.executable, "-c", code], env=dict(os.environ),
-                             capture_output=True, text=True, timeout=90)
+    process = subprocess.run([sys.executable, "-c", code], env=child_environment(),
+        capture_output=True, text=True, timeout=90)
     assert process.returncode == 0, process.stderr
     restored = json.loads(process.stdout)
     assert Path(restored["directory"]) == directory
@@ -252,11 +252,13 @@ def test_fwhm_alias_and_old_workspace_field_preserve_numerical_value(window, tmp
     call(save_workspace, path, window._regions, window._analyses, [], call(snapshot_state, window))
     payload = json.loads(path.read_text(encoding="utf-8"))
     serialized = payload["analyses"][0]["result"]["refined"]
+    require(isinstance(serialized, dict), "保存的会话应带有精修结果")  # 没有保存时按断言报出，不是测试代码里的 TypeError
     assert serialized["sigma_eV"] == .42 and "fwhm_eV" not in serialized
     serialized.pop("fraction_basis")  # 历史会话只有 sigma_eV，没有新基准声明。
     path.write_text(json.dumps(payload), encoding="utf-8")
     call(restore_workspace, window, call(read_workspace, path))
     loaded = window._last_analysis["refined"]
+    require(isinstance(loaded, RefineResult), "恢复后的分析应带有精修结果")
     assert loaded.fwhm_eV == loaded.sigma_eV == .42
     np.testing.assert_array_equal(loaded.model_curve, curve)
     np.testing.assert_array_equal(loaded.fractions, refined.fractions)

@@ -1,5 +1,4 @@
 """NAP-XPS 气体散射评估测试（Beer-Lambert 物理数值锁定）。"""
-import os
 import subprocess
 import sys
 
@@ -13,7 +12,7 @@ from autoxps.sim.backends.nap import (
     inelastic_scattering_fraction,
     loss_curve,
 )
-from contracts import call, raises
+from contracts import call, child_environment, raises
 
 
 def test_number_density_ideal_gas():
@@ -61,19 +60,20 @@ def test_cli_nap_smoke():
     # 显式 UTF-8：子进程在 PYTHONUTF8=1 下输出 UTF-8，而父进程若以 -I 启动
     # （quality/mutation.py 的隔离子进程）会忽略该变量、回落 GBK 解码，
     # text=True 则在解码 `≈`(E2 89 88) 时抛 UnicodeDecodeError 使 stdout 为 None。
+    # 子进程要跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区。
     r = subprocess.run(
         [sys.executable, "-m", "autoxps.cli", "nap", "--gas", "N2",
          "--pressure", "1", "--distance-mm", "0.5"],
-        capture_output=True, text=True, encoding="utf-8", timeout=120,
+        capture_output=True, text=True, encoding="utf-8", timeout=120, env=child_environment(),
     )
     assert r.returncode == 0
     assert "IMFP = 1.316 mm" in r.stdout and "31.6%" in r.stdout
 
 
 def test_cli_nap_runs_under_strict_gbk_stdio_without_utf8_mode():
-    environment = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="gbk:strict")
     result = subprocess.run([sys.executable, "-m", "autoxps.cli", "nap"],
-                            capture_output=True, env=environment, timeout=120)
+                            capture_output=True, timeout=120,
+                            env=child_environment(PYTHONUTF8="0", PYTHONIOENCODING="gbk:strict"))
     stdout = result.stdout.decode("gbk", errors="strict")
     stderr = result.stderr.decode("gbk", errors="strict")
     assert result.returncode == 0, stderr
