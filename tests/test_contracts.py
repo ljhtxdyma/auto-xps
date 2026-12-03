@@ -259,3 +259,46 @@ def test_the_runner_sees_escaped_production_exceptions_as_assertions(tmp_path):
     assert "生产代码把 KeyError" not in output, output
     assert "夹具失败后用例不应执行" not in output, output
     assert "ERROR at setup" not in output, output
+
+
+def test_skipped_and_xfailed_tests_stay_that_way_without_a_teardown_complaint(tmp_path):
+    """用例或夹具里的 pytest.skip() 和 xfail 是 pytest 自己的控制流：运行器仍看到跳过与预期失败，
+    插件的钩子包装器不在拆除段里把这个异常再抛一遍——pluggy 对此只发出
+    PluggyTeardownRaisedWarning，把警告当错误的运行环境里就成了报错。公开克隆里没有 .venv，
+    入口检查的用例按设计跳过，这条路径每次都会走到。"""
+    root = tmp_path / "skipped"
+    root.mkdir()
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    demo = root / "test_demo.py"
+    demo.write_text(
+        "import pytest\n"
+        "from contracts import call\n"
+        "def one():\n"
+        "    return 1\n"
+        "def test_skipped_in_the_test():\n"
+        "    pytest.skip('没有这份数据')\n"
+        "@pytest.fixture\n"
+        "def missing():\n"
+        "    pytest.skip('夹具里跳过')\n"
+        "def test_skipped_in_a_fixture(missing):\n"
+        "    assert False, '跳过后用例不应执行'\n"
+        "@pytest.mark.xfail\n"
+        "def test_expected_failure():\n"
+        "    assert call(one) == 2\n"
+        "def test_passed():\n"
+        "    assert call(one) == 1\n",
+        encoding="utf-8",
+    )
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "contracts",
+         "-c", str(root / "pytest.ini"), str(demo)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(TESTS), os.environ.get("PYTHONPATH", "")]),
+                 PYTHONIOENCODING="utf-8", PYTHONUTF8="1"),
+        cwd=root,
+    )
+    output = run.stdout + run.stderr
+    assert run.returncode == 0, output
+    assert re.search(r"^1 passed, 2 skipped, 1 xfailed(, \d+ warnings?)? in ", run.stdout, re.MULTILINE), output
+    assert "跳过后用例不应执行" not in output, output
+    assert "PluggyTeardownRaisedWarning" not in output, output

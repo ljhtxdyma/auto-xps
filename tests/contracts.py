@@ -31,6 +31,7 @@ import traceback
 from pathlib import Path
 
 import pytest
+from _pytest.outcomes import OutcomeException
 
 _lock = threading.Lock()
 _phase = "setup"
@@ -201,6 +202,8 @@ def pytest_fixture_setup(fixturedef, request):
     outcome = yield
     try:
         outcome.get_result()
+    except OutcomeException:
+        pass  # skip、xfail：pytest 自己的控制流，已经留在 outcome 里
     except _FixtureAbort as abort:
         _hand_over_placeholder(fixturedef, request, outcome, abort.message, recorded=True)
     except (Exception, SystemExit) as error:
@@ -213,13 +216,16 @@ def pytest_runtest_call(item):
     """用例调用阶段。开始时把夹具阶段记录的契约失败以 AssertionError 报出；用例抛出的异常
     途经了生产代码时换成 AssertionError。两者才算变异检出。
 
-    替换异常用 outcome.force_exception，不在拆除段里 raise（pytest 9 对后者发出
-    PluggyTeardownRaisedWarning）。"""
+    skip 和 xfail 是 pytest 自己的控制流，已经留在 outcome 里，不在拆除段里再抛一遍。
+    替换异常也用 outcome.force_exception，不在拆除段里 raise（pluggy 对旧式钩子包装器
+    拆除段里抛出的异常只发出 PluggyTeardownRaisedWarning）。"""
     enter_phase("call")
     report_setup_contracts()
     outcome = yield
     try:
         outcome.get_result()
+    except OutcomeException:
+        pass  # skip、xfail：pytest 自己的控制流，已经留在 outcome 里
     except (Exception, SystemExit) as error:
         if through_production(error):
             assertion = AssertionError(_escaped(error))
