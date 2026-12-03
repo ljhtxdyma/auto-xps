@@ -3,6 +3,8 @@ from pathlib import Path
 import shutil
 import struct
 
+from operator import getitem
+
 import numpy as np
 import olefile
 import openpyxl
@@ -45,7 +47,7 @@ def _workbook(tmp_path, edits=None, *, be=(283.125, 282.125, 281.125), unit="Cou
 @pytest.mark.parametrize("unit,expected", [("Counts / s", "counts/s"), ("CPS", "counts/s"),
                                            ("Counts per Second", "counts/s"), ("Counts", "counts")])
 def test_excel_preserves_pairs_precision_and_declared_units(tmp_path, be, unit, expected):
-    region = call(read_avantage, _workbook(tmp_path, be=be, unit=unit))[0]
+    region = call(getitem, call(read_avantage, _workbook(tmp_path, be=be, unit=unit)), 0)
     order = np.argsort(be)
     np.testing.assert_array_equal(region.be, np.asarray(be)[order])
     np.testing.assert_array_equal(region.counts, np.asarray(VALUES)[order])
@@ -85,7 +87,7 @@ def test_excel_additional_channels_or_dimensions_are_rejected(tmp_path, address)
 
 
 def test_excel_numeric_metadata_before_the_table_does_not_become_a_data_point(tmp_path):
-    region = call(read_avantage, _workbook(tmp_path, {"A13": 500., "C13": 12345.}))[0]
+    region = call(getitem, call(read_avantage, _workbook(tmp_path, {"A13": 500., "C13": 12345.})), 0)
     assert region.n_points == 3
     np.testing.assert_array_equal(region.counts, VALUES[::-1])
 
@@ -128,7 +130,7 @@ def test_excel_headers_may_move_without_reinterpreting_numeric_rows(tmp_path):
     wb.active.insert_rows(1, 4)
     wb.save(path)
     wb.close()
-    assert call(read_avantage, path)[0].n_points == 3
+    assert call(getitem, call(read_avantage, path), 0).n_points == 3
 
 
 def test_excel_numeric_sheet_without_avantage_declarations_is_rejected(tmp_path):

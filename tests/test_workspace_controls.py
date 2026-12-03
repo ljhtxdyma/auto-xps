@@ -1,4 +1,6 @@
 """工作区可见控件与真实控制器之间的用户操作回归。"""
+from operator import getitem
+
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -139,5 +141,5 @@ def test_identify_short_source_keeps_full_source_across_restore(window):
     assert rows[0][0] == source
     call(_restore_identification, window, rows)
     assert table.item(0, 0).text() == "sample.vms · Cu2p"
-    assert call(window._identify_rows)[0][0] == source
+    assert call(getitem, call(getitem, call(window._identify_rows), 0), 0) == source
     assert window._tabs.minimumHeight() >= 190

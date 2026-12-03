@@ -180,7 +180,9 @@ def test_invalid_bound_parameters_reject(parameter, value, lower, upper):
 
 
 def test_diagnostic_dtos_are_frozen_and_hits_remain_a_tuple():
-    hit = call(parameter_bound_hits, "bg0", 0., 0., .4)[0]
+    hits = call(parameter_bound_hits, "bg0", 0., 0., .4)
+    require(len(hits) == 1, "值恰在下限时应只报一个边界命中")  # 没有命中或命中多于一个时按断言报出，不是 IndexError
+    hit = hits[0]
     result = call(measure_fit_diagnostics, np.array([.1, .2]), bound_hits=(hit,))
     assert result.bound_hits == (hit,)
     raises(FrozenInstanceError, setattr, result, "n_points", 9)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from operator import getitem
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -170,7 +172,7 @@ def test_analysis_status_refresh_does_not_select_or_modify_results(panel):
     results[id(regions[0])] = analysis()
     spy = QSignalSpy(widget.regionSelected)
     widget.set_regions(regions, results)
-    assert call(child_items, widget.tree)[0].text(1) == "已精修"
+    assert call(getitem, call(child_items, widget.tree), 0).text(1) == "已精修"
     assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 1
     assert spy.count() == 0 and results[id(regions[0])]["refined"].r_squared == .99
 
@@ -196,7 +198,7 @@ def test_unknown_source_and_distinct_samples_with_same_label(qapp, tmp_path):
               for folder in ("first", "second")]
     widget.set_regions([unknown, *others], {})
     assert widget.tree.topLevelItemCount() == 3
-    assert call(child_items, widget.tree)[0].toolTip(0) == "未记录来源路径"
+    assert call(getitem, call(child_items, widget.tree), 0).toolTip(0) == "未记录来源路径"
     assert widget.tree.topLevelItem(1).text(0) == widget.tree.topLevelItem(2).text(0) == "same"
     assert widget.tree.topLevelItem(1).toolTip(0) != widget.tree.topLevelItem(2).toolTip(0)
     widget.close()

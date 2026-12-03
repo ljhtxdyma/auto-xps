@@ -1,6 +1,8 @@
 """UI 升级回归：会话 / 导出 / 叠加 / 显示变换 / 手动校准。"""
 from pathlib import Path
 
+from operator import getitem
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
@@ -201,7 +203,7 @@ def test_dialog_handlers_all_branches(qapp, tmp_path, monkeypatch):
                         staticmethod(_sig_safe_gettext))
     call(win._on_charge_shift_clicked)
     assert win._manual_shift == -2.2 and "校准" in win.statusBar().currentMessage()
-    shifted = call(win._regions_for_identify)[0]
+    shifted = call(getitem, call(win._regions_for_identify), 0)
     assert shifted.be[0] == pytest.approx(win._regions[0].be[0] - 2.2)
     assert win._regions[0].be[0] != shifted.be[0]  # 原数据未动
 

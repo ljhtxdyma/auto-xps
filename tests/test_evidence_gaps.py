@@ -1,6 +1,8 @@
 """Missing measurements retain candidates; adequate explicit checks can contradict them."""
 import json
 
+from operator import getitem
+
 import numpy as np
 import pytest
 from openpyxl import load_workbook
@@ -200,7 +202,7 @@ def test_full_verdict_survives_gui_session_and_excel(kb, tmp_path):
         assert call(win._identify_rows) == old_rows
         assert win._identify.item(0, 5).text() == "否决(缺元素 O)"
         call(win._on_textbook_clicked)
-        assert call(win._identify_rows)[0][5] == verdict
+        assert call(getitem, call(getitem, call(win._identify_rows), 0), 5) == verdict
     finally:
         win.close()
         app.processEvents()

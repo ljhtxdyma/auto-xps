@@ -1,6 +1,8 @@
 """完整现场恢复、追加导入和样本校准的用户流程回归。"""
 import json
 
+from operator import getitem
+
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
@@ -83,7 +85,7 @@ def test_snapshot_restores_overlay_identification_and_log(workspace, tmp_path):
     file = call(save_workspace, tmp_path / "state.json", win._regions, win._analyses, [], state)
     call(restore_workspace, win, call(read_workspace, file))
     assert win._tabs.tabText(win._tabs.currentIndex()) == "日志"
-    assert call(win._identify_rows)[0][0] == "A · Co2p"
+    assert call(getitem, call(getitem, call(win._identify_rows), 0), 0) == "A · Co2p"
     assert len(win.canvas._overlay_items) == 2
     for index, item in enumerate(win.canvas._overlay_items):
         np.testing.assert_allclose(item.xData, win._regions[index].be + [-1.2, 2.3][index])

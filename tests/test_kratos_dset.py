@@ -4,6 +4,8 @@ import hashlib
 import json
 import struct
 
+from operator import getitem
+
 import numpy as np
 import pytest
 
@@ -91,7 +93,7 @@ def test_metadata_keeps_counts_tf_auxiliary_and_conservative_identity():
 def test_roundtrip_preserves_exact_arrays_fields_and_identity(tmp_path):
     regions = call(read_dset, SOURCE)
     path = call(save_workspace, tmp_path / "snapshot.axp.json", regions, {}, [str(SOURCE)], {})
-    restored = call(read_workspace, path)["regions"]
+    restored = call(getitem, call(read_workspace, path), "regions")
     for before, after in zip(regions, restored):
         np.testing.assert_array_equal(before.be, after.be)
         np.testing.assert_array_equal(before.counts, after.counts)
@@ -105,7 +107,7 @@ def test_same_names_and_different_paths_never_merge(tmp_path):
     regions = call(read_dset, changed(tmp_path, raw=data))
     assert [r.name for r in regions] == ["scratch", "C 1s", "C 1s"]
     assert len({call(sample_key, r) for r in regions}) == 3
-    assert call(sample_key, regions[2]) != call(sample_key, call(read_dset, SOURCE)[2])
+    assert call(sample_key, regions[2]) != call(sample_key, call(getitem, call(read_dset, SOURCE), 2))
 
 
 @pytest.mark.parametrize("label,step,expected", [
@@ -115,7 +117,7 @@ def test_same_names_and_different_paths_never_merge(tmp_path):
 def test_axis_labels_and_both_directions_preserve_pairs(tmp_path, label, step, expected):
     data = bytearray(SOURCE.read_bytes())
     replace_text(data, 5, label)
-    region = call(read_dset, changed(tmp_path, [(location(4)+4, ">d", step)], raw=data))[0]
+    region = call(getitem, call(read_dset, changed(tmp_path, [(location(4)+4, ">d", step)], raw=data)), 0)
     assert region.be[0] == pytest.approx(expected)
     source = ORACLE[0]["source_counts"]
     ascending = (label == "Binding Energy") == (step > 0)
@@ -123,7 +125,7 @@ def test_axis_labels_and_both_directions_preserve_pairs(tmp_path, label, step, e
 
 
 def test_explicit_mg_reference_is_used_without_al_fallback(tmp_path):
-    region = call(read_dset, changed(tmp_path, [(location(3080)+4, ">i", 0)]))[0]
+    region = call(getitem, call(read_dset, changed(tmp_path, [(location(3080)+4, ">i", 0)])), 0)
     assert region.meta["hv"] == 1253.6
     np.testing.assert_allclose(region.be, np.asarray(ORACLE[0]["expected_be"]) + 1253.6 - 1486.69)
 
@@ -133,7 +135,7 @@ def test_be_does_not_require_source_and_cps_are_unchanged(tmp_path):
     replace_text(data, 5, "Binding Energy")
     replace_text(data, 9, "CPS")
     data = remove_bytes(data, location(3080), 8)
-    region = call(read_dset, changed(tmp_path, raw=data))[0]
+    region = call(getitem, call(read_dset, changed(tmp_path, raw=data)), 0)
     assert "hv" not in region.meta
     assert region.meta["intensity_unit"] == "CPS"
     np.testing.assert_array_equal(region.counts, ORACLE[0]["source_counts"])
@@ -242,7 +244,7 @@ def test_short_tf_and_missing_tf_are_handled(tmp_path):
     raises(ValueError, read_dset, changed(tmp_path, raw=data), match="点数")
     start, end = location(5587), MANIFEST["objects"][1]["end"]
     data = remove_bytes(SOURCE.read_bytes(), start, end-start-8)
-    region = call(read_dset, changed(tmp_path, raw=data))[0]
+    region = call(getitem, call(read_dset, changed(tmp_path, raw=data)), 0)
     assert "transmission_function" not in region.meta
 
 

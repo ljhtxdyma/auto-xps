@@ -197,6 +197,17 @@ def test_probe_knowledge_check_rejects_incomplete_library_or_a_misplaced_peak(mo
     raises(ValueError, runtime_probe._check_knowledge, match="加载不完整")
 
 
+def test_probe_knowledge_check_accepts_a_library_of_exactly_sixty_elements(monkeypatch):
+    """“加载不完整”的门槛是 60 个元素：恰好 60 个算完整。门槛被抬高一个就会把完整的库拒掉。"""
+    from autoxps.identify import engine
+    from autoxps.knowledge.textbook import TextbookKB
+
+    report = SimpleNamespace(best=object(), be_measured=284.8, shift_applied=0., region="C1s")
+    monkeypatch.setattr(engine, "identify_all", lambda regions, kb: [report])
+    monkeypatch.setattr(TextbookKB, "load", lambda: SimpleNamespace(elements=[object()] * 60))
+    assert call(runtime_probe._check_knowledge)["elements"] == 60
+
+
 def test_probe_nap_check_rejects_a_loss_curve_that_is_not_normalised(monkeypatch):
     from autoxps.sim.backends import nap
 
