@@ -184,8 +184,9 @@ def _import_by_extension(path: Path) -> ImportResult:
 
 def _has_vamas_signature(path: Path) -> bool:
     with path.open("rb") as stream:
-        # 只读足以判定标识行的字节数：最长的合法标识行是 BOM + 标识 + CRLF，不另设缓冲魔数
-        line = stream.readline(len(_BOM + _VAMAS_SIGNATURE + b"\r\n"))
+        # 只读足以判定标识行的字节数：最长的合法标识行是 BOM + 标识 + CRLF，不另设缓冲魔数。
+        # 括号只为让两个加号的位置不同：变异引擎按位置定位运算符，不加括号时内层那个不会被变异
+        line = stream.readline(len((_BOM + _VAMAS_SIGNATURE) + b"\r\n"))
     header = line.removeprefix(_BOM).rstrip(b"\r\n")
     if header.startswith(b"VAMAS") and header != _VAMAS_SIGNATURE:
         raise ValueError("VAMAS 标准标识不匹配，不能作为普通两列谱读取")
