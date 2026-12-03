@@ -116,6 +116,16 @@ def test_new_and_old_session_keys_are_not_reinferred(tmp_path):
     assert call(orbital_name, call(XPSRegion, "C1s1", [280., 285., 290.], [10., 50., 10.])) == "C1s1"
 
 
+@pytest.mark.parametrize("canonical,expected", [
+    ("C1s", "C1s"), (None, "C 1s (1)"), ("", "C 1s (1)"),
+    (7, "C 1s (1)"), (["C1s"], "C 1s (1)"), (True, "C 1s (1)"),
+])
+def test_canonical_orbital_is_used_only_as_a_non_empty_string(canonical, expected):
+    """规范轨道只认非空字符串：其他类型的元数据不替代显示用的原名。"""
+    region = call(XPSRegion, "C 1s (1)", [280., 285., 290.], [10., 50., 10.], {"canonical_orbital": canonical})
+    assert call(orbital_name, region) == expected
+
+
 def test_gui_shows_unresolved_sample_warning_and_original_names(tmp_path):
     app = QApplication.instance() or QApplication([])
     win = call(MainWindow)

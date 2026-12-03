@@ -1,5 +1,6 @@
 """会话编解码的边界取值：恰好合法的值必须原样读回，越过一档的值必须被拒绝。"""
 import json
+from operator import getitem
 
 import numpy as np
 import pytest
@@ -9,7 +10,7 @@ from autoxps.core.model import XPSRegion
 from autoxps.core.results import PEAK_REFERENCE_BASIS, RAW_REFERENCE_BASIS
 from autoxps.core.session import read_workspace, save_workspace
 from autoxps.fit.refine import RefineResult
-from contracts import call, raises
+from contracts import call, raises, require
 
 GRID = np.arange(5.) + 780
 
@@ -29,6 +30,9 @@ def session(tmp_path):
     result = {"phases": ["Co"], "fractions": np.array([1.]), "std": np.array([.01]), "refined": refined}
     path = tmp_path / "边界.axp.json"
     call(save_workspace, path, [region], {id(region): result}, [], {})
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    # 各用例直接改写保存下来的精修结果和诊断：会话没有保存它们是契约失败，不是测试代码里的 TypeError、KeyError
+    require(isinstance(call(getitem, saved_refined(payload), "diagnostics"), dict), "保存的会话应带有诊断")
 
     def store(payload):
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -41,11 +45,24 @@ def session(tmp_path):
         store(payload)
         raises(ValueError, read_workspace, path)
 
-    return json.loads(path.read_text(encoding="utf-8")), load, reject
+    return payload, load, reject
+
+
+def saved_refined(payload):
+    """保存下来的那条分析的精修结果（JSON 对象）。"""
+    analyses = call(getitem, payload, "analyses")
+    require(len(analyses) == 1, "会话应恰好保存一条分析")
+    refined = call(getitem, call(getitem, call(getitem, analyses, 0), "result"), "refined")
+    require(isinstance(refined, dict), "保存的会话应带有精修结果")
+    return refined
 
 
 def refined_of(loaded):
-    return loaded["analyses"][id(loaded["regions"][0])]["refined"]
+    regions = call(getitem, loaded, "regions")
+    require(len(regions) == 1, "读回的会话应恰好有一个区域")
+    refined = call(getitem, call(getitem, call(getitem, loaded, "analyses"), id(call(getitem, regions, 0))), "refined")
+    require(isinstance(refined, RefineResult), "读回的会话应带有精修结果")
+    return refined
 
 
 def test_reference_payload_reads_back_at_its_boundary_values(session):

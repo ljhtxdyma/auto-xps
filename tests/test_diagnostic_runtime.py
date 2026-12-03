@@ -29,12 +29,22 @@ def test_packaged_probe_checks_measured_window_and_records_diagnostics():
 
 @pytest.mark.parametrize("field,value", [
     ("version", 2), ("n_points", 5), ("residual_rmse", .5),
-    ("residual_rmse", np.nan), ("residual_lag1", np.nan), ("durbin_watson", 4.1),
+    ("residual_rmse", np.sqrt(.0175) + 1e-9),  # 与独立重算只差十亿分之一也算不符
+    ("residual_rmse", np.nan), ("residual_lag1", np.nan), ("residual_lag1", -1.5), ("residual_lag1", 1.5),
+    ("durbin_watson", 4.1), ("durbin_watson", -.1),
 ])
 def test_packaged_probe_rejects_missing_or_inconsistent_metrics(field, value):
     fitted, region = _case()
     fitted.diagnostics = replace(fitted.diagnostics, **{field: value})
     raises(ValueError, _check_diagnostics, fitted, region)
+
+
+def test_packaged_probe_accepts_serial_metrics_anywhere_inside_their_ranges():
+    fitted, region = _case()
+    fitted.diagnostics = replace(fitted.diagnostics, residual_lag1=-1., durbin_watson=0.)
+    assert call(_check_diagnostics, fitted, region)["durbin_watson"] == 0
+    fitted.diagnostics = replace(fitted.diagnostics, residual_lag1=1., durbin_watson=4.)
+    assert call(_check_diagnostics, fitted, region)["residual_lag1"] == 1
 
 
 def test_packaged_probe_cannot_accept_an_old_result_without_diagnostics():

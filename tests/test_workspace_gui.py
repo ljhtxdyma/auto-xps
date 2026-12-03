@@ -151,6 +151,13 @@ def test_save_error_and_empty_import_leave_state_intact(workspace, tmp_path, mon
     assert len(win._regions) == 3 and "有效光谱" in win.statusBar().currentMessage()
 
 
+def test_snapshot_without_a_current_region_records_the_first_region(workspace):
+    """当前区域为空时快照记第 0 条：恢复时它必须是有效的区域下标（只有一条谱时 1 就不是）。"""
+    win = workspace
+    win._current_region = None
+    assert call(snapshot_state, win)["current_region"] == 0
+
+
 def test_empty_identify_tab_and_invalid_direct_calibration(workspace):
     from autoxps.core.session import normalize_state
 

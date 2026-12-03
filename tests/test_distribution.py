@@ -119,7 +119,16 @@ def test_frozen_spec_refuses_missing_required_assets(tmp_path, missing):
     raises(FileNotFoundError, _execute_spec, tmp_path, match="必需")
 
 
-def test_runtime_probe_runs_all_real_paths_without_raw_spectra():
+def test_runtime_probe_runs_all_real_paths_without_raw_spectra(monkeypatch):
+    from autoxps.ml.predict import PhasePredictor
+    from autoxps.sim.backends.nap import imfp_nm
+
+    requested = []
+    predict = PhasePredictor.predict
+    def recording(self, region, n_mc=20):
+        requested.append(n_mc)
+        return predict(self, region, n_mc=n_mc)
+    monkeypatch.setattr(PhasePredictor, "predict", recording)
     report = call(runtime_probe.collect_runtime_checks)
     assert report["passed"] is True, report["errors"]
     assert set(report["checks"]) == {"model_co2p", "model_cu2p", "model_fe2p", "knowledge", "vamas", "nap"}
@@ -132,12 +141,127 @@ def test_runtime_probe_runs_all_real_paths_without_raw_spectra():
         assert np.isfinite(refinement["fwhm_eV"])
         assert refinement["fwhm_eV"] == refinement["legacy_sigma_eV"]
         assert check["values"]["cnn_fraction_sum"] == pytest.approx(1.0, abs=1e-6)
+        assert check["values"]["mc_samples"] == 5  # 报告写明的采样数
+    assert requested == [5, 5, 5]  # 与实际向 CNN 请求的一致
     assert report["checks"]["knowledge"]["values"]["be_measured"] == pytest.approx(284.8)
-    assert report["checks"]["vamas"]["values"]["points"] == 5
-    assert report["checks"]["nap"]["values"]["scattering_fraction"] == pytest.approx(0.0320521612853)
+    assert report["checks"]["vamas"]["values"] == {"regions": 1, "points": 5, "peak_be": 284.8}
+    nap = report["checks"]["nap"]["values"]
+    assert set(nap) == {"gas", "pressure_mbar", "distance_mm", "imfp_nm", "scattering_fraction"}
+    assert (nap["gas"], nap["pressure_mbar"], nap["distance_mm"]) == ("He", 1.0, 0.3)  # 写明实际计算用的条件
+    assert nap["imfp_nm"] == pytest.approx(imfp_nm("He", 1.0))
+    assert nap["scattering_fraction"] == pytest.approx(0.0320521612853)
     encoded = json.dumps(report, allow_nan=False, ensure_ascii=False)
     assert "不代表独立样品" in encoded
     assert '"counts"' not in encoded and '"spectrum"' not in encoded
+
+
+@pytest.mark.parametrize("regions,message", [
+    ([], "区域数错误"),
+    ([SimpleNamespace(name="O1s", n_points=5, be=np.array([283.8, 284.3, 284.8, 285.3, 285.8]),
+                     counts=np.array([10, 30, 50, 30, 10]))], "区域或点数错误"),
+    ([SimpleNamespace(name="C1s", n_points=4, be=np.array([283.8, 284.3, 284.8, 285.3]),
+                      counts=np.array([10, 30, 50, 30]))], "区域或点数错误"),
+    ([SimpleNamespace(name="C1s", n_points=5, be=np.array([283.9, 284.4, 284.9, 285.4, 285.9]),
+                      counts=np.array([10, 30, 50, 30, 10]))], "能量轴错误"),
+    ([SimpleNamespace(name="C1s", n_points=5, be=np.array([283.8, 284.3, 284.8, 285.3, 285.8]),
+                      counts=np.array([10, 30, 60, 30, 10]))], "计数错误"),
+])
+def test_probe_vamas_check_rejects_wrong_region_axis_or_counts(monkeypatch, regions, message):
+    """自检的否决条件要真的会否决：读回的区域、点数、能量轴或计数任何一项不对都不能算通过。"""
+    from autoxps.core import importers
+
+    monkeypatch.setattr(importers, "sniff_and_import", lambda path: regions)
+    raises(ValueError, runtime_probe._check_vamas, match=message)
+
+
+def test_probe_knowledge_check_rejects_incomplete_library_or_a_misplaced_peak(monkeypatch):
+    from autoxps.identify import engine
+    from autoxps.knowledge.textbook import TextbookKB
+
+    results = []
+    monkeypatch.setattr(engine, "identify_all", lambda regions, kb: results)
+    report = SimpleNamespace(best=object(), be_measured=284.8, shift_applied=-0.5, region="C1s")
+    elements = len(call(TextbookKB.load).elements)
+    results[:] = [report]
+    assert call(runtime_probe._check_knowledge) == {
+        "elements": elements, "region": "C1s", "be_measured": 284.8, "shift_applied": -0.5}
+    for reports, message in (([], "未返回一个区域"),
+                             ([SimpleNamespace(best=None, be_measured=None, shift_applied=0., region="C1s")],
+                              "没有候选"),
+                             ([SimpleNamespace(best=object(), be_measured=285.0, shift_applied=0., region="C1s")],
+                              "自动校准未生效")):
+        results[:] = reports
+        raises(ValueError, runtime_probe._check_knowledge, match=message)
+    results[:] = [report]
+    monkeypatch.setattr(TextbookKB, "load", lambda: SimpleNamespace(elements=[]))
+    raises(ValueError, runtime_probe._check_knowledge, match="加载不完整")
+
+
+def test_probe_nap_check_rejects_a_loss_curve_that_is_not_normalised(monkeypatch):
+    from autoxps.sim.backends import nap
+
+    monkeypatch.setattr(nap, "loss_curve", lambda gas: np.array([.5, .4]))
+    raises(ValueError, runtime_probe._check_nap, match="未归一化")
+
+
+def test_probe_model_check_rejects_a_negative_cnn_spread(monkeypatch):
+    from autoxps.ml.predict import PhasePredictor
+
+    predict = PhasePredictor.predict
+    def negative(self, region, n_mc=20):
+        result = predict(self, region, n_mc=n_mc)
+        result["std"] = np.asarray(result["std"]).copy()
+        result["std"][0] = -1e-3
+        return result
+    monkeypatch.setattr(PhasePredictor, "predict", negative)
+    raises(ValueError, runtime_probe._check_model, "co2p", match="CNN 标准差无效")
+
+
+def test_probe_recomputed_r_squared_comes_from_the_actual_peak_and_residual():
+    region = call(runtime_probe.XPSRegion, "reference", [1., 2., 3.], [0., 6., 0.])
+    fitted = SimpleNamespace(normalization_peak=6., model_curve=np.array([0., .5, 0.]))  # 模型只有峰高的一半
+    assert call(runtime_probe._reference_r_squared, fitted, region, region.be) == pytest.approx(1 - 9 / 24)
+    tiny = call(runtime_probe.XPSRegion, "tiny", [1., 2., 3.], [0., .5, 0.])  # 计数不足 1 仍是有变化的参考谱
+    fitted = SimpleNamespace(normalization_peak=.5, model_curve=np.array([0., .5, 0.]))
+    assert call(runtime_probe._reference_r_squared, fitted, tiny, tiny.be) == pytest.approx(1 - (1 / 16) / (1 / 6))
+
+
+@pytest.mark.parametrize("values", [[0.5], [float("nan"), 0.5], [-0.1, 1.1], [0.2, 0.2], [1.0000005, 0.0],
+                                    [0.999998, 0.0]])
+def test_probe_rejects_invalid_fraction_contract(values):
+    raises(ValueError, runtime_probe._fractions_contract, values, 2)
+
+
+@pytest.mark.parametrize("values", [[1.0, 0.0], [0.9999998, 0.0], [.35, .65]])
+def test_probe_accepts_fractions_at_the_sum_tolerance_edge(values):
+    call(runtime_probe._fractions_contract, values, 2)
+
+
+@pytest.mark.parametrize("change,message", [
+    ({"phases": ["A", "C"]}, "精修相标签错配"),
+    ({"fractions": np.array([0.5, 0.6])}, "相分数之和不为 1"),
+    ({"model_curve": np.zeros(3)}, "精修曲线长度错误"),
+    ({"r_squared": float("nan")}, "精修报告 R² 越界"),
+    ({"r_squared": 0.1}, "精修报告 R² 越界"),
+    ({"r_squared": 2.0}, "精修报告 R² 越界"),
+    ({"r_squared": 0.98}, "报告 R² 与独立重算不一致"),
+    ({"model_curve": np.zeros(2)}, "参考自检重算 R² 未达标"),
+    ({"normalization_peak": float("inf")}, "精修恢复计数尺度无效"),
+    ({"normalization_peak": float("nan")}, "精修恢复计数尺度无效"),
+    ({"normalization_peak": 0}, "精修恢复计数尺度无效"),
+    ({"normalization_peak": 100}, "与实际参考峰高不符"),
+    ({"normalization_peak": 10 + 1e-6}, "与实际参考峰高不符"),
+    ({"grid": np.array([2.0, 3.0])}, "精修能量网格错配"),
+    ({"model_curve": np.array([np.nan, 1.0])}, "精修曲线包含非有限值"),
+])
+def test_probe_rejects_broken_refinement(change, message):
+    fields = dict(phases=["A", "B"], fractions=np.array([0.4, 0.6]), grid=np.array([1.0, 2.0]),
+                  model_curve=np.array([0.2, 1.0]), r_squared=1.0, normalization_peak=10.0,
+                  fraction_basis="raw_reference", fwhm_eV=0.3, sigma_eV=0.3)
+    fields.update(change)
+    region = call(runtime_probe.XPSRegion, "reference", [1.0, 2.0], [2.0, 10.0])
+    refined = SimpleNamespace(**fields)
+    raises(ValueError, runtime_probe._check_refined, refined, ["A", "B"], region.be, region, match=message)
 
 
 def test_runtime_probe_reports_missing_models_and_continues_other_checks(monkeypatch, tmp_path):
@@ -150,25 +274,6 @@ def test_runtime_probe_reports_missing_models_and_continues_other_checks(monkeyp
     assert report["checks"]["knowledge"]["passed"] is True
     assert report["checks"]["vamas"]["passed"] is True
     assert report["checks"]["nap"]["passed"] is True
-
-
-@pytest.mark.parametrize("values", [[0.5], [float("nan"), 0.5], [-0.1, 1.1], [0.2, 0.2]])
-def test_probe_rejects_invalid_fraction_contract(values):
-    raises(ValueError, runtime_probe._fractions_contract, values, 2)
-
-
-@pytest.mark.parametrize("change", [{"r_squared": float("nan")}, {"r_squared": 0.1}, {"r_squared": 2.0},
-                                   {"r_squared": 0.98}, {"model_curve": np.zeros(2)},
-                                   {"normalization_peak": float("inf")}, {"normalization_peak": 0},
-                                   {"normalization_peak": 100},
-                                   {"grid": np.array([2.0, 3.0])}, {"model_curve": np.array([np.nan, 1.0])}])
-def test_probe_rejects_broken_refinement(change):
-    fields = dict(phases=["A", "B"], fractions=np.array([0.4, 0.6]), grid=np.array([1.0, 2.0]),
-                  model_curve=np.array([0.2, 1.0]), r_squared=1.0, normalization_peak=10.0,
-                  fraction_basis="raw_reference", fwhm_eV=0.3, sigma_eV=0.3)
-    fields.update(change)
-    region = call(runtime_probe.XPSRegion, "reference", [1.0, 2.0], [2.0, 10.0])
-    raises(ValueError, runtime_probe._check_refined, SimpleNamespace(**fields), ["A", "B"], region.be, region)
 
 
 def test_probe_refinement_none_is_failure():

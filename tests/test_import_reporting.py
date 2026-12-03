@@ -15,7 +15,7 @@ from autoxps.core.context import sample_key
 from autoxps.core.importers.reporting import ImportFailure, ImportIssue, ImportResult, reported_file
 from autoxps.core.model import XPSRegion
 from autoxps.runtime_probe import fingerprint_regions
-from contracts import call, raises
+from contracts import call, raises, require
 
 DATA = Path(__file__).parent / "data"
 
@@ -260,5 +260,6 @@ def test_entry_probe_contains_actual_loaded_array_fingerprints(tmp_path, monkeyp
     regions = [call(region), call(region, sample_id="another")]
     window = SimpleNamespace(_regions=regions, isMaximized=lambda: True)
     report = call(entry._write_probe, str(tmp_path / "probe.json"), window, 3.1)
+    require("splash_ms" in report, "给定开场时长时探针报告应含 splash_ms")  # 缺这一项时按断言报出，不是 KeyError
     assert report["imports"] == call(fingerprint_regions, regions)
     assert report["loaded"] == 2 and report["splash_ms"] == 3100

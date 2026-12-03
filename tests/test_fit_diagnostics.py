@@ -16,7 +16,7 @@ from autoxps.core.fit_diagnostics import (
 from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.knowledge.library import ReferenceLibrary
-from contracts import call, raises
+from contracts import call, raises, require
 
 refiner = importlib.import_module("autoxps.fit.refine")
 
@@ -154,7 +154,9 @@ def test_rounded_decimal_boundary_is_classified_by_actual_distance():
 @pytest.mark.parametrize("upper", [1e-319, np.finfo(float).tiny, 1e300])
 def test_bound_tolerance_remains_positive_and_relative_at_extreme_ranges(upper):
     for value, side in ((0., "lower"), (upper, "upper")):
-        hit, = call(parameter_bound_hits, "bg0", value, 0., upper)
+        hits = call(parameter_bound_hits, "bg0", value, 0., upper)
+        require(len(hits) == 1, "值恰在一端时应只报一个边界命中")  # 两端都报时按断言报出，不是解包的 ValueError
+        hit = hits[0]
         assert hit.side == side
         assert hit.tolerance == upper * 1e-4 and hit.tolerance > 0.
     assert call(parameter_bound_hits, "bg0", upper / 2., 0., upper) == ()

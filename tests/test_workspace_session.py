@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import fields
+from operator import getitem, setitem
 from pathlib import Path
 
 import numpy as np
@@ -142,6 +143,21 @@ def test_fraction_sum_tolerance_is_one_part_per_million(tmp_path, workspace, ref
         raises(ValueError, save_workspace, path, regions, analyses, sources, state, match="之和")
 
 
+@pytest.mark.parametrize("refined", [False, True])
+@pytest.mark.parametrize("fractions", [[1.5, 0.], [1 + 5e-7, 0.]])
+def test_fraction_above_one_is_rejected_in_its_own_right(tmp_path, workspace, refined, fractions):
+    """“相分数不能大于 1”独立于“之和为 1”：明显大于 1 时报的是这一条，不是和不对；
+    只超出容差量级时同样拒绝，不因为之和仍在容差内而放行。"""
+    regions, analyses, sources, state = workspace
+    result = analyses[id(regions[0])]
+    if refined:
+        result["refined"].fractions = np.array(fractions)
+    else:
+        result["fractions"] = np.array(fractions)
+    raises(ValueError, save_workspace, tmp_path / "above-one.json", regions, analyses, sources, state,
+           match="不能大于1")
+
+
 @pytest.mark.parametrize("version", [None, 1])
 def test_legacy_signal_and_old_source_api(tmp_path, version):
     path = tmp_path / "old.json"
@@ -171,10 +187,12 @@ def test_unknown_or_invalid_version_fails(snapshot, version):
 
 
 def replace_at(data, path, value):
+    """把 data 里 path 指向的位置换成 value。位置不存在（被测代码没有保存这一项）是契约失败，
+    不是测试代码里的异常。"""
     current = data
     for part in path[:-1]:
-        current = current[part]
-    current[path[-1]] = value
+        current = call(getitem, current, part)
+    call(setitem, current, path[-1], value)
 
 
 @pytest.mark.parametrize("location,value", [

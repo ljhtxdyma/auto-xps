@@ -1,10 +1,12 @@
 """描述性诊断的共享解释及实际 Excel 单元格回归。"""
 from contextlib import closing
+from operator import getitem
 from types import SimpleNamespace
 
 import numpy as np
 import openpyxl
 import pytest
+from openpyxl.utils import get_column_letter
 
 from autoxps.core.fit_diagnostics import FitDiagnostics, ParameterBoundHit
 from autoxps.core.model import XPSRegion
@@ -13,7 +15,7 @@ from autoxps.core.results import (
 )
 from autoxps.fit.refine import RefineResult
 from autoxps.report.xlsx import export_integrated_report, export_report
-from contracts import call, raises
+from contracts import call, raises, require
 
 
 def _case(name="Co2p", diagnostics=None):
@@ -116,6 +118,28 @@ def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path,
 
 
 @pytest.mark.parametrize("integrated", [False, True])
+def test_excel_source_columns_are_sized_to_show_whole_values(tmp_path, integrated):
+    """诊断页新增的三列要能读全：指纹列放得下一个完整的 SHA-256，字节数列放得下 TB 级的字节数，
+    数据工作表列放得下它指向的表名。宽度按表头找列、只定下限，不钉具体数值。"""
+    region, result = _case("Co2p", call(FitDiagnostics, 4, .1, .5, 1.))
+    out = _export(tmp_path / "widths.xlsx", region, result, integrated)
+    with closing(openpyxl.load_workbook(out)) as wb:
+        ws = wb["诊断"]
+        rows = list(ws.values)
+        require(len(rows) > 1, "诊断页应有数据行")
+        columns = {header: get_column_letter(index) for index, header in enumerate(rows[0], start=1)}
+
+        def width(header):
+            letter = call(getitem, columns, header)
+            assert letter in ws.column_dimensions, f"{header}列没有设置宽度"
+            return ws.column_dimensions[letter].width
+
+        assert width("源文件 SHA-256") >= 64
+        assert width("源文件字节数") >= 12
+        assert width("数据工作表") >= max(len(str(row[9])) for row in rows[1:])
+
+
+@pytest.mark.parametrize("integrated", [False, True])
 @pytest.mark.parametrize("kind", ["exact", "old", "cnn_only", "raw"])
 def test_excel_undefined_and_unrecorded_values_are_blank(tmp_path, integrated, kind):
     diagnostic = call(FitDiagnostics, 2, 0., None, None) if kind == "exact" else None
@@ -143,10 +167,12 @@ def test_refined_only_export_keeps_diagnostics_without_fabricating_cnn(tmp_path,
     assert call(comparable_fraction_gap, refined_only) is None
     out = _export(tmp_path / "refined.xlsx", region, refined_only, integrated)
     with closing(openpyxl.load_workbook(out)) as wb:
-        note = wb["诊断"].cell(2, 6).value
-        assert "当前仅有精修结果" in note and "最大分数差" not in note
-        assert "历史结果" not in note
-        assert wb["诊断"].cell(2, 5).value == 0
+        row = list(wb["诊断"].values)[1]
+        # 行整体错位时按断言报出，不是对数字或空值做 `in` 的 TypeError
+        require(len(row) == 10 and isinstance(row[5], str), "诊断页数据行应有十列，第六列是完整分析说明")
+        assert "当前仅有精修结果" in row[5] and "最大分数差" not in row[5]
+        assert "历史结果" not in row[5]
+        assert row[4] == 0
         if integrated:
             assert list(wb["总览"].values)[6][2:5] == (None, None, .4)
         else:

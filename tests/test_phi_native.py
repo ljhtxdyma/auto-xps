@@ -13,7 +13,7 @@ from autoxps.core.importers import sniff_and_import
 from autoxps.core.importers.phi import read_phi, read_spe
 from autoxps.core.importers.phi_binary import parse_traces
 from autoxps.core.importers.phi_header import separate_header
-from contracts import call, raises
+from contracts import call, raises, require
 
 DATA = Path(__file__).parent / "data" / "phi_native"
 
@@ -100,7 +100,9 @@ def test_profile_cycles_isolate_samples_and_retain_auxiliary_descriptors():
         current = [region for region in regions if region.meta["cycle_index"] == cycle]
         assert len(current) == 4
         assert len({call(sample_key, region) for region in current}) == 1
-        assert "剖析循环" in call(sample_label, current[0])
+        label = call(sample_label, current[0])
+        require(isinstance(label, str), "样本名称应是文本")
+        assert "剖析循环" in label
     assert call(orbital_name, regions[21]) == "C1s"
     extras = regions[0].meta["phi_auxiliary_traces"]
     assert [(item["unit"], item["points"], item["stored_frames"]) for item in extras] == [

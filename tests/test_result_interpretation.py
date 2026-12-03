@@ -18,6 +18,7 @@ def result_window(tmp_path):
     call(win.load_file, path)
     region = win._current_region
     require(region is not None, "夹具应先导入一条谱并选中它")  # 失败由 conftest 在调用阶段以断言报出
+    require(win._tabs.count() == 2, "夹具导入后应有区域页和日志页")  # 区域页被误删时用例取不到表格
     grid = np.array([770., 772., 773.])
     curve = np.array([20., 60., 10.]) / 60
     refined = call(RefineResult, ["Co metal", "CoO"], np.array([.1, .9]), 0., .3, .99,

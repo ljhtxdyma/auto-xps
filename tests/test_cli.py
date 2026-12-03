@@ -1,13 +1,20 @@
 """命令行入口：三个子命令与参数默认值在进程内跑通（nap 的子进程与 GBK 标准流另见 test_nap.py）。"""
+import importlib
 import json
 from pathlib import Path
 
 import pytest
 
-from autoxps import cli
 from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.paths import data_path
 from contracts import call, raises
+
+
+@pytest.fixture(scope="module")
+def cli():
+    """在夹具里导入命令行模块：`if __name__ == "__main__"` 守卫被变异后，导入就会按当前的命令行参数
+    启动程序并退出；这里按契约报出（断言失败），而不是在收集阶段退出整个测试进程。"""
+    return call(importlib.import_module, "autoxps.cli")
 
 
 @pytest.fixture(scope="module")
@@ -20,7 +27,7 @@ def dataset(tmp_path_factory):
     return path
 
 
-def test_simulate_creates_the_output_directory_and_names_the_phase_list(tmp_path, capsys):
+def test_simulate_creates_the_output_directory_and_names_the_phase_list(cli, tmp_path, capsys):
     out = tmp_path / "nested" / "ds.h5"
     call(cli.main, ["simulate", "--n", "16", "--seed", "3", "--out", str(out)])
     text = capsys.readouterr().out
@@ -29,7 +36,7 @@ def test_simulate_creates_the_output_directory_and_names_the_phase_list(tmp_path
     assert out.exists()
 
 
-def test_train_reports_the_best_epoch_and_the_model_location(dataset, tmp_path, capsys):
+def test_train_reports_the_best_epoch_and_the_model_location(cli, dataset, tmp_path, capsys):
     out = tmp_path / "model"
     call(cli.main, ["train", "--data", str(dataset), "--epochs", "2", "--batch-size", "8", "--out", str(out)])
     text = capsys.readouterr().out
@@ -38,17 +45,24 @@ def test_train_reports_the_best_epoch_and_the_model_location(dataset, tmp_path, 
     assert f"模型 → {out / 'best.pt'}" in text and (out / "best.pt").exists()
 
 
-def test_nap_prints_cross_section_density_imfp_and_scattering_fractions(capsys):
+def test_nap_prints_cross_section_density_imfp_and_scattering_fractions(cli, capsys):
+    """数值取自后端函数，这里钉的是命令行的换算与写法：自由程从 nm 换成 mm，占比写成百分数，
+    剩余信号是 1 减占比。"""
+    from autoxps.sim.backends.nap import gas_number_density_nm3, imfp_nm, inelastic_scattering_fraction
+
     call(cli.main, ["nap", "--gas", "He", "--pressure", "2", "--distance-mm", "1"])
     lines = capsys.readouterr().out.splitlines()
+    density = call(gas_number_density_nm3, 2.0, 300.15)
+    imfp_mm = call(imfp_nm, "He", 2.0, 300.15) / 1e6
+    fraction = call(inelastic_scattering_fraction, "He", 2.0, 1.0, 300.15)
     assert lines[0] == "气体 He（σ_inel = 0.0045 nm^2）"
-    assert lines[1].startswith("数密度 n = ") and lines[1].endswith("@ 2.0 mbar / 300.15 K")
-    assert "IMFP = " in lines[2]
-    assert "样品-分析器 1.0 mm 单程非弹性散射占比 = " in lines[3]
-    assert "无散射主信号剩余 ≈ " in lines[4]
+    assert lines[1] == f"数密度 n = {density:.3e} nm^-3  @ 2.0 mbar / 300.15 K"
+    assert lines[2] == f"非弹性平均自由程 IMFP = {imfp_mm:.3f} mm"
+    assert lines[3] == f"样品-分析器 1.0 mm 单程非弹性散射占比 = {fraction * 100:.1f}%"
+    assert lines[4] == f"无散射主信号剩余 ≈ {(1.0 - fraction) * 100:.1f}%"
 
 
-def test_parser_defaults_match_the_documented_commands():
+def test_parser_defaults_match_the_documented_commands(cli):
     parser = call(cli.build_parser)
     nap = call(parser.parse_args, ["nap"])
     assert (nap.command, nap.gas, nap.pressure, nap.distance_mm, nap.temperature) == (
@@ -63,7 +77,7 @@ def test_parser_defaults_match_the_documented_commands():
 
 
 @pytest.mark.parametrize("argv", [[], ["unknown"], ["train"]])
-def test_missing_or_unknown_command_is_a_usage_error(argv, capsys):
+def test_missing_or_unknown_command_is_a_usage_error(cli, argv, capsys):
     parser = call(cli.build_parser)
     error = raises(SystemExit, parser.parse_args, argv)
     assert error.code == 2

@@ -15,7 +15,7 @@ from autoxps.core.model import XPSRegion
 from autoxps.core.provenance import BYTES_KEY, SHA256_KEY, changed_sources, file_digest, record_digest
 from autoxps.core.session import normalize_state, read_workspace, save_workspace
 from autoxps.report.xlsx import export_integrated_report, export_report
-from contracts import call
+from contracts import call, require
 
 ABC_DIGEST = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"  # SHA-256(b"abc")
 EMPTY_DIGEST = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -331,6 +331,7 @@ def test_report_writes_the_digest_or_says_it_was_not_recorded(tmp_path, stamped)
         rows = list(sheet.values)
         labels = [row[0] for row in rows]
         assert labels.count("源文件 SHA-256") == 1 and labels.count("源文件字节数") == 1
+        require("能量校准 (eV)" in labels, "汇总页应有“能量校准 (eV)”一行")
         assert labels.index("能量校准 (eV)") + 1 == labels.index("源文件 SHA-256")
         assert labels.index("源文件 SHA-256") + 1 == labels.index("源文件字节数")
         by_label = {row[0]: row[1] for row in rows if row[0]}
@@ -341,8 +342,13 @@ def test_report_writes_the_digest_or_says_it_was_not_recorded(tmp_path, stamped)
             assert by_label["源文件 SHA-256"] == "未记录"
             assert by_label["源文件字节数"] == "未记录"
         note_row = labels.index("源文件字节数") + 1  # 0 基行号：不确定度说明紧随其后
-        assert rows[note_row][0].startswith("CNN采样标准差反映 MC-Dropout 采样波动")
+        note = rows[note_row][0]
+        require(isinstance(note, str), "不确定度说明应在汇总页首列，紧随源文件字节数之后")
+        assert note.startswith("CNN采样标准差反映 MC-Dropout 采样波动")
         assert rows[note_row][1] is None and rows[note_row][2] is None  # 合并单元格只在首列
+        # 说明只合并自己这一行的前三列：不向右延伸到没有设宽度的列，也不把下面一行并进来
+        assert [str(span) for span in sheet.merged_cells.ranges
+                if f"A{note_row + 1}" in span] == [f"A{note_row + 1}:C{note_row + 1}"]
         assert sheet.row_dimensions[note_row + 1].height == 90
         # xlsxwriter 写出的列宽带约 0.71 字符的内边距
         assert [sheet.column_dimensions[name].width for name in "ABC"] == pytest.approx([35, 36, 20], abs=0.9)

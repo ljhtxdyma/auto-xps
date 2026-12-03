@@ -1,6 +1,7 @@
 """原参考系数、旧峰归一权重与真实曲线的兼容回归。"""
 import importlib
 import json
+from operator import getitem
 from types import SimpleNamespace
 
 import numpy as np
@@ -18,7 +19,7 @@ from autoxps.gui.navigation import _analysis_status
 from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.paths import data_path
 from autoxps.report.xlsx import export_integrated_report, export_report
-from contracts import call, raises
+from contracts import call, raises, require
 
 
 @pytest.fixture(scope="module")
@@ -84,6 +85,15 @@ def legacy_analysis():
             "std": np.array([.01, .02]), "refined": refined}
 
 
+def saved_refined(payload):
+    """保存下来的第一条分析的精修结果（JSON 对象）；会话没有保存它是契约失败，不是测试代码里的异常。"""
+    analyses = call(getitem, payload, "analyses")
+    require(len(analyses) == 1, "会话应恰好保存一条分析")
+    refined = call(getitem, call(getitem, call(getitem, analyses, 0), "result"), "refined")
+    require(isinstance(refined, dict), "保存的会话应带有精修结果")
+    return refined
+
+
 @pytest.mark.parametrize("basis", [PEAK_REFERENCE_BASIS, RAW_REFERENCE_BASIS, "absent"])
 def test_session_basis_roundtrip_retains_numbers_and_curves(tmp_path, basis):
     result = legacy_analysis()
@@ -94,11 +104,12 @@ def test_session_basis_roundtrip_retains_numbers_and_curves(tmp_path, basis):
     call(save_workspace, path, [region], {id(region): result}, [], {})
     data = json.loads(path.read_text(encoding="utf-8"))
     if basis == "absent":
-        data["analyses"][0]["result"]["refined"].pop("fraction_basis")
+        call(dict.pop, saved_refined(data), "fraction_basis")  # 历史会话没有基准声明
         path.write_text(json.dumps(data), encoding="utf-8")
     loaded = call(read_workspace, path)
     restored_region = loaded["regions"][0]
-    restored = loaded["analyses"][id(restored_region)]["refined"]
+    restored = call(getitem, call(getitem, call(getitem, loaded, "analyses"), id(restored_region)), "refined")
+    require(isinstance(restored, RefineResult), "读回的会话应带有精修结果")
     expected_basis = PEAK_REFERENCE_BASIS if basis == "absent" else basis
     assert restored.fraction_basis == expected_basis
     np.testing.assert_array_equal(restored.fractions, result["refined"].fractions)
@@ -106,7 +117,7 @@ def test_session_basis_roundtrip_retains_numbers_and_curves(tmp_path, basis):
     for (_, actual), (_, expected) in zip(restored.phase_curves, result["refined"].phase_curves):
         np.testing.assert_array_equal(actual, expected)
     call(save_workspace, path, loaded["regions"], loaded["analyses"], [], loaded["state"])
-    assert json.loads(path.read_text(encoding="utf-8"))["analyses"][0]["result"]["refined"]["fraction_basis"] == expected_basis
+    assert call(getitem, saved_refined(json.loads(path.read_text(encoding="utf-8"))), "fraction_basis") == expected_basis
 
 
 @pytest.mark.parametrize("basis", ["unknown", None, [], {}, 1])

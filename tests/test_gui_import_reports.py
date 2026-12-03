@@ -84,6 +84,7 @@ def test_report_warnings_keep_actual_source_identity(window, tmp_path, monkeypat
     imported = window._regions[-1]
     assert imported.meta["source_path"] == original_source
     assert call(sample_key, imported) == "stable-sample"
+    require(window._session_sources, "导入后应记下数据源，供保存会话使用")  # 没有记下时按断言报出，不是 IndexError
     assert window._session_sources[-1] == str((tmp_path / "project.vgx").resolve())
     log = window._log.toPlainText()
     assert log.count("原始强度单位未声明") == 1

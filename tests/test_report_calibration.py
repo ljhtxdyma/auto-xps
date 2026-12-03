@@ -7,7 +7,7 @@ import pytest
 
 from autoxps.core.model import XPSRegion
 from autoxps.report.xlsx import export_integrated_report, export_report
-from contracts import call, raises
+from contracts import call, raises, require
 
 
 def _analysis(name="Co2p", source="sample.csv"):
@@ -48,6 +48,9 @@ def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_p
     np.testing.assert_allclose(data[:, 2], region.counts)
     summary = list(wb["Summary"].values)
     metadata = {row[0]: row[1] for row in summary if row[0]}
+    for label in ("数据源", "能量校准 (eV)", "BE 范围 (eV)"):
+        # 不确定度说明的合并范围若向上延伸，这几行会被合并单元格吞掉：按断言报出，不是测试代码里的 KeyError
+        require(label in metadata, f"汇总页应有“{label}”一行")
     assert metadata["数据源"] == region.meta["source_path"]
     assert metadata["能量校准 (eV)"] == shift
     assert metadata["BE 范围 (eV)"] == f"{780 + shift:.2f} – {782 + shift:.2f}"
