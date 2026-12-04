@@ -11,7 +11,7 @@ from autoxps.sim.augment import (
     window_mask,
 )
 from autoxps.sim.backends.gas_scatter import scatter_iterative
-from autoxps.sim.backends.loss_functions import build_loss, known_gases
+from autoxps.sim.backends.loss_functions import build_loss, gauss, known_gases, vacuum_excitation
 from autoxps.sim.combine import combine, sample_fractions
 from contracts import call, raises
 
@@ -111,6 +111,67 @@ def test_tougaard_adds_nonnegative_tail():
     assert (bg >= -1e-9).all()
     # 损失背景应主要出现在主峰高 BE 侧（数组右侧）
     assert bg[400] > bg[50]
+
+
+@pytest.mark.parametrize("c", [1643.0, 300.0])
+def test_tougaard_impulse_response_is_the_u2_loss_kernel(c):
+    """U2 型损失核 B·E/(C+E²)²，零损失处为 0；δ 谱的响应就是核本身（只凭"非负、有尾巴"杀不掉核内运算符的变异）。"""
+    counts = np.zeros(201)
+    counts[0] = 1.0
+    loss_eV = np.arange(201) * STEP
+    kernel = 10.0 * loss_eV / (c + loss_eV**2) ** 2
+    kernel[0] = 0.0
+    np.testing.assert_allclose(call(tougaard_background, counts, STEP, 10.0, c), kernel, rtol=1e-12, atol=0.0)
+
+
+def test_gauss_is_normalised_to_area_and_centred():
+    """高斯峰：峰高 = area/(σ√2π)，峰位处取最大值，σ 处降到一半的 e^{-1/2}，积分为 area。"""
+    x = np.linspace(480., 500., 4001)  # 步长 0.005
+    profile = call(gauss, x, 490., 1.25, 60.)
+    top = 60. / (1.25 * np.sqrt(2. * np.pi))
+    assert profile.max() == pytest.approx(top, rel=1e-9)
+    assert x[profile.argmax()] == pytest.approx(490., abs=1e-6)
+    assert profile[2250] == pytest.approx(top * np.exp(-0.5), rel=1e-9)  # 491.25 eV = 峰位 + σ
+    assert np.trapezoid(profile, dx=0.005) == pytest.approx(60., rel=1e-6)
+    np.testing.assert_allclose(profile, profile[::-1], rtol=1e-9)
+
+
+def test_vacuum_excitation_is_fermi_step_times_exponential_decay():
+    x = np.array([-20., -1., 0., 5., 9.9, 10., 12., 40.])
+    out = call(vacuum_excitation, x, 0.1, 10., 2., 30.)
+    expected = 30. / (np.exp((10. - x) / 0.2) + 1.) * np.exp(-(x + 10.) * 0.1)
+    np.testing.assert_allclose(out, expected, rtol=1e-12)
+    assert out[2] == pytest.approx(0., abs=1e-10)  # 远低于阈值：没有真空激发
+    assert out[-1] == pytest.approx(30. * np.exp(-5.), rel=1e-12)  # 远高于阈值：只剩指数衰减
+
+
+def test_default_loss_is_the_listed_peak_plus_vacuum_excitation():
+    x = np.arange(0.0, 150.0 + STEP, STEP)
+    loss = call(build_loss, "default", step=STEP, e_max=150.0)
+    expected = call(gauss, x, 5.0, 0.15, 8.0) + call(vacuum_excitation, x, 1.0, 2.0, 2.0, 50.0)
+    np.testing.assert_allclose(loss, expected, rtol=1e-12)
+    assert len(loss) == len(x)
+    raises(ValueError, build_loss, "unknown gas", step=STEP)
+
+
+def test_single_scattering_event_follows_the_recurrence():
+    """一轮：new = p·norm·(谱向高 BE 移一位) + (1−p)·谱；损失函数取 δ（只在 1 个损失步长处有值）。
+    多轮即对上一轮结果重复同一递推。"""
+    counts = np.arange(1., 13.)
+    delta_loss = np.zeros(12)
+    delta_loss[1] = 5.0  # 只看形状：内部会归一化
+
+    def once(current, prob, norm):
+        return np.concatenate([[0.], prob * norm * current[:-1]]) + (1. - prob) * current
+
+    once_default = once(counts, 0.3, 1.0)
+    once_scaled = once(counts, 0.3, 0.9)
+    np.testing.assert_allclose(call(scatter_iterative, counts, delta_loss, 0.3, 1), once_default, atol=1e-12)
+    np.testing.assert_allclose(call(scatter_iterative, counts, delta_loss, 0.3, 1, 0.9), once_scaled, atol=1e-12)
+    np.testing.assert_allclose(call(scatter_iterative, counts, delta_loss, 0.3, 2, 0.9),
+                               once(once_scaled, 0.3, 0.9), atol=1e-12)
+    raises(ValueError, scatter_iterative, counts, delta_loss, 1.5, 1)
+    raises(ValueError, scatter_iterative, counts, delta_loss, 0.3, 0)
 
 
 def test_linear_background_keeps_nonnegativity():

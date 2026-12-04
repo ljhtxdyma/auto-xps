@@ -4,6 +4,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scipy.integrate import cumulative_trapezoid
+
 from autoxps.core.model import XPSRegion
 from autoxps.fit.backgrounds import shirley_background
 from autoxps.fit.refine import RefineResult, refine
@@ -29,6 +31,49 @@ def test_shirley_flat_plus_tail():
     assert bg[0] == pytest.approx(0.2, abs=0.05)  # 左端贴原始底
     assert bg[-1] == pytest.approx(1.7, abs=0.15)  # 右端到平台
     assert bg[250] < bg[500]  # 主峰后抬升
+
+
+def shirley_reference(y, step, n_iter=12):
+    """Shirley 背景的定义式逐步写出：底与高 BE 平台取自两端；
+    每轮 S ← 台阶高度 × 归一化的 ∫(y − 底 − S)₊，积分用梯形。"""
+    bottom = float(np.min(y[: max(5, len(y) // 50)]))
+    rise = max(float(np.mean(y[-max(5, len(y) // 100):])) - bottom, 1e-12)
+    s = np.zeros_like(y)
+    for _ in range(n_iter):
+        integrand = np.maximum(y - bottom - s, 0.0)
+        cumulative = np.concatenate([[0.0], np.cumsum((integrand[1:] + integrand[:-1]) * step / 2.0)])
+        if cumulative[-1] <= 1e-12:
+            break
+        s = rise * cumulative / cumulative[-1]
+    return bottom + s
+
+
+def test_shirley_matches_its_definition_step_by_step():
+    """与定义式的参考实现逐点一致。两端各铺一段斜坡：端点窗口取几个点、底和平台怎么算，
+    任何一处改动都会让结果不同（只查两端和单调性查不出来）。"""
+    points = 900
+    x = np.arange(points) * STEP
+    y = 0.2 + 100.0 * np.exp(-((x - 30.) / 1.5) ** 2) + 1.0 * (x > 35.)
+    y[:300] += np.linspace(2.0, 0.0, 300)
+    y[-300:] += np.linspace(0.0, 2.0, 300)
+    for n_iter in (1, 12):
+        np.testing.assert_allclose(call(shirley_background, y, STEP, n_iter), shirley_reference(y, STEP, n_iter),
+                                   atol=1e-10)
+    flat = np.full(400, 0.3)
+    np.testing.assert_allclose(call(shirley_background, flat, STEP), flat, atol=1e-12)  # 没有台阶：背景就是底
+
+
+def test_converged_shirley_satisfies_its_own_equation():
+    """迭代收敛后 S(E) = K·∫(y − 底 − S)₊，K 使右端到达高 BE 端平台。只查两端数值查不出被积函数里的符号改动。"""
+    y = np.ones(701) * 0.2
+    y[300:320] += 5.0
+    y[330:701] += 1.5
+    s = call(shirley_background, y, STEP, 60) - 0.2
+    integrand = np.clip(y - 0.2 - s, 0.0, None)
+    cumulative = np.concatenate([[0.0], cumulative_trapezoid(integrand, dx=STEP)])
+    assert s[-1] == pytest.approx(1.5, abs=1e-12)
+    assert np.abs(s - s[-1] * cumulative / cumulative[-1]).max() < 1e-9
+    assert (np.diff(s) >= -1e-12).all()
 
 
 def test_refine_recovers_known_mixture(library):

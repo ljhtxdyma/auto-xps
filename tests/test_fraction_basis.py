@@ -32,6 +32,7 @@ def test_real_library_raw_mixture_recovers_training_coefficients(library, truth)
     counts = library.matrix().T @ truth
     region = call(XPSRegion, "Co2p", library.grid, counts)
     fitted = call(refine, region, library, np.array(truth))
+    assert fitted is not None  # 精修放弃时返回 None；先断言拿到了结果，再取属性
     assert fitted.fraction_basis == RAW_REFERENCE_BASIS
     np.testing.assert_allclose(fitted.fractions, truth, atol=.005)
     assert fitted.r_squared > .9999
@@ -69,6 +70,7 @@ def test_basis_conversion_preserves_optimizer_curves_and_transforms_initial_gues
 
     monkeypatch.setattr(module.lmfit, "minimize", known_solution)
     fitted = call(refine, region, lib, initial)
+    assert fitted is not None  # 精修放弃时返回 None；先断言拿到了结果，再取属性
     np.testing.assert_allclose(fitted.fractions, raw_truth, atol=1e-12)
     np.testing.assert_allclose(fitted.model_curve, counts / counts.max(), atol=1e-12)
     for index, (_, curve) in enumerate(fitted.phase_curves):
@@ -195,6 +197,7 @@ def test_single_phase_and_common_reference_scale_preserve_coefficients(multiplie
     counts = np.exp(-((grid-5.) / .5)**2) * multiplier
     lib = call(ReferenceLibrary, {"A": call(XPSRegion, "A", grid, counts)})
     fitted = call(refine, call(XPSRegion, "single", grid, counts), lib, np.array([1.]))
+    assert fitted is not None  # 精修放弃时返回 None；先断言拿到了结果，再取属性
     np.testing.assert_allclose(fitted.fractions, [1.])
     assert fitted.fraction_basis == RAW_REFERENCE_BASIS
     assert fitted.r_squared > .9999
