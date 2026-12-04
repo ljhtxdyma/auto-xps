@@ -352,7 +352,10 @@ def test_report_writes_the_digest_or_says_it_was_not_recorded(tmp_path, stamped)
         assert sheet.row_dimensions[note_row + 1].height == 90
         # xlsxwriter 写出的列宽带约 0.71 字符的内边距
         assert [sheet.column_dimensions[name].width for name in "ABC"] == pytest.approx([35, 36, 20], abs=0.9)
+        chain_row = note_row + 1  # 0 基行号：变换链紧随不确定度说明；没有记录时如实说明
+        assert rows[chain_row][:2] == ("变换链", "未记录变换链；重新分析可生成。")
+        assert sheet.row_dimensions[chain_row + 1].height == 120
         assert len(sheet._images) == 1, "汇总页应有一张谱图"
-        assert sheet._images[0].anchor._from.row == note_row + 2  # 说明后空一行放谱图
+        assert sheet._images[0].anchor._from.row == chain_row + 2  # 变换链后空一行放谱图
     finally:
         book.close()

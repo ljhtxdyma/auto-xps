@@ -195,6 +195,8 @@ def test_source_free_loader_still_binds_per_file_inside_directory(tmp_path, monk
     regions = call(sniff_and_import, tmp_path)
     assert {region.meta["source_path"] for region in regions} == {str(path) for path in paths}
     assert len({call(sample_key, region) for region in regions}) == 2
+    # 名称表之外的加载器退回它的函数名：取名不影响导入，也不冒充某个登记过的解析器
+    assert {region.meta.get("importer") for region in regions} == {"<lambda>"}
 
 
 def test_vgd_directory_binding_uses_actual_spectrum_paths():

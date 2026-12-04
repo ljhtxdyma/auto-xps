@@ -232,9 +232,10 @@ def test_worker_passes_live_cancellation_predicate(monkeypatch):
     monkeypatch.setattr(worker, "isInterruptionRequested", predicate)
     result = object()
 
-    def capture(received_region, received_library, *, init_fractions, cancel_requested):
+    def capture(received_region, received_library, *, init_fractions, max_shift, cancel_requested):
         assert received_region is region and received_library is library
         assert init_fractions is initial and cancel_requested is predicate
+        assert max_shift == 3.0  # 界面分析显式传入漂移范围；变换链记录的正是这个值
         assert not cancel_requested()
         cancellation[0] = True
         assert cancel_requested()

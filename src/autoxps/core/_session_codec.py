@@ -6,7 +6,7 @@ from dataclasses import asdict
 import numpy as np
 
 from autoxps.core.model import XPSRegion
-from autoxps.core.fit_diagnostics import FitDiagnostics, ParameterBoundHit
+from autoxps.core.fit_diagnostics import BOUND_PARAMETERS, FitDiagnostics, ParameterBoundHit
 from autoxps.core.results import PEAK_REFERENCE_BASIS, RAW_REFERENCE_BASIS
 from autoxps.fit.refine import RefineResult
 
@@ -14,7 +14,10 @@ _FLAGS = {"raw": True, "model": True, "components": True,
           "residual": False, "smooth": False, "normalize": False}
 _STATE_KEYS = {"sample_keys", "calibrations", "current_tab", "current_region", "view_flags",
                "overlay_indices", "view_range", "identify_rows"}
+_ANALYSIS_KEYS = {"phases", "fractions", "std", "grid", "spectrum", "refined", "processing"}
 _REFINED_KEYS = set(RefineResult.__dataclass_fields__)
+_PROCESSING_KEYS = {"version", "parser", "grid", "measured", "overlap_points", "normalisation_peak",
+                    "mc_samples", "refine"}
 
 
 def _require(condition, message: str) -> None:
@@ -281,9 +284,8 @@ def _refined_scalars(data):
     return result
 
 
-def _analysis(value):
-    data = _mapping(value, {"phases", "fractions", "std", "grid", "spectrum", "refined"},
-                    {"phases", "fractions", "std"})
+def _analysis(value, region):
+    data = _mapping(value, _ANALYSIS_KEYS, {"phases", "fractions", "std"})
     names = _names(data["phases"])
     result = {"phases": names, "fractions": _fractions(data["fractions"], len(names)),
               "std": _vector(data["std"], len(names), nonnegative=True),
@@ -292,17 +294,104 @@ def _analysis(value):
     if "grid" in data:
         result["grid"] = _grid(data["grid"])
         result["spectrum"] = _vector(data["spectrum"], len(result["grid"]), nonnegative=True)
+    if "processing" in data:
+        result["processing"] = _processing(data["processing"], result, region)
     return result
 
 
-def _analysis_payload(result) -> dict:
+def _span(value, keys):
+    """一段能量区间：起点、终点、点数（模型网格另含步长）。"""
+    data = _mapping(value, keys)
+    _require(_number(data["start_eV"]) < _number(data["stop_eV"]), "能量区间起点必须小于终点")
+    _require(type(data["points"]) is int and data["points"] >= 2, "能量区间点数必须是不小于 2 的整数")
+    if "step_eV" in keys:
+        _require(_number(data["step_eV"]) > 0, "模型网格步长必须为正")
+    return data
+
+
+def _parser_record(value) -> dict:
+    """解析器记录只能包含标量选项（或空值）；嵌套的辅助数据不是选项。"""
+    _require(isinstance(value, dict) and all(
+        item is None or type(item) in (str, bool, int, float) for item in value.values()),
+        "解析器记录只能包含标量选项")
+    return _json_value(value)
+
+
+def _grid_agreement(grid, measured, overlap, analysis):
+    """记录的模型网格须与保存的 CNN 网格一致，重叠点数须由这两个网格算得。"""
+    if "grid" not in analysis:
+        return
+    saved = analysis["grid"]
+    _require(grid["points"] == len(saved) and grid["start_eV"] == saved[0]
+             and grid["stop_eV"] == saved[-1], "变换链记录的模型网格与 CNN 网格不一致")
+    inside = int(np.count_nonzero((saved >= measured["start_eV"]) & (saved <= measured["stop_eV"])))
+    _require(overlap == inside, "变换链记录的重叠点数与实测窗口不一致")
+
+
+def _processing(value, analysis, region):
+    """变换链记录：形态固定，并须与同一结果的 CNN 网格、精修结果和诊断、所属区域一致。"""
+    data = _mapping(value, _PROCESSING_KEYS, _PROCESSING_KEYS)
+    _require(type(data["version"]) is int and data["version"] == 1, "不支持的变换链记录版本")
+    grid = _span(data["grid"], {"start_eV", "stop_eV", "step_eV", "points"})
+    measured = _span(data["measured"], {"start_eV", "stop_eV", "points"})
+    _require(_number(data["normalisation_peak"]) > 0, "归一化峰高必须为正")
+    overlap = data["overlap_points"]
+    _require(type(overlap) is int and 1 <= overlap <= grid["points"],
+             "重叠点数必须是不超过网格点数的正整数")
+    _require(type(data["mc_samples"]) is int and data["mc_samples"] >= 1, "采样次数必须是正整数")
+    data["parser"] = _parser_record(data["parser"])
+    data["refine"] = _refine_settings(data["refine"], analysis, overlap)
+    _grid_agreement(grid, measured, overlap, analysis)
+    window = (measured["start_eV"], measured["stop_eV"], measured["points"])
+    _require(window == (float(region.be[0]), float(region.be[-1]), region.n_points),
+             "变换链记录的实测窗口与区域不一致")
+    return data
+
+
+def _refine_settings(value, analysis, overlap):
+    """精修设置只在有精修结果时记录；范围须与诊断里触界参数所记的上下界一致。"""
+    refined = analysis["refined"]
+    _require((value is None) == (refined is None), "精修设置与精修结果必须同时存在或同时缺失")
+    if value is None:
+        return None
+    data = _mapping(value, {"max_shift_eV", "initial", "bounds"})
+    limit = _number(data["max_shift_eV"])
+    _require(limit > 0, "精修漂移范围必须为正")
+    _require(isinstance(data["initial"], str) and data["initial"], "精修初值来源必须为非空字符串")
+    _parameter_bounds(data["bounds"], limit)
+    _bound_hit_agreement(data["bounds"], refined.diagnostics, overlap)
+    return data
+
+
+def _parameter_bounds(value, limit):
+    """范围恰好覆盖五个有界参数，各自递增，漂移范围与精修漂移上限一致。"""
+    _require(isinstance(value, dict) and set(value) == set(BOUND_PARAMETERS),
+             "精修参数范围必须恰好包含五个有界参数")
+    for name in BOUND_PARAMETERS:
+        low, high = _vector(value[name], 2)
+        _require(low < high, "精修参数范围必须递增")
+    _require(_vector(value["shift_eV"], 2).tolist() == [-limit, limit],
+             "漂移范围必须与精修漂移上限一致")
+
+
+def _bound_hit_agreement(bounds, diagnostics, overlap):
+    """实际拟合点数须与记录的重叠点数一致；诊断里触界参数所记的上下界须与记录的范围一致。"""
+    if diagnostics is None:
+        return
+    _require(diagnostics.n_points == overlap, "变换链记录的重叠点数与实际拟合点数不一致")
+    for hit in diagnostics.bound_hits:
+        _require(_vector(bounds[hit.parameter], 2).tolist() == [hit.lower, hit.upper],
+                 "精修参数范围与诊断记录的边界不一致")
+
+
+def _analysis_payload(result, region) -> dict:
     _require(isinstance(result, dict), "分析结果必须为对象")
     data = dict(result)
     refined = data.get("refined")
     if refined is not None:
         _require(isinstance(refined, RefineResult), "精修结果类型错误")
         data["refined"] = asdict(refined)
-    validated = _analysis(data)
+    validated = _analysis(data, region)
     if validated["refined"] is not None:
         validated["refined"] = asdict(validated["refined"])
         if validated["refined"]["diagnostics"] is None:
@@ -393,7 +482,7 @@ def _decode_analyses(value, regions):
         index = _index(item["region_index"], len(regions))
         key = id(regions[index])
         _require(key not in result, "同一区域含重复分析结果")
-        result[key] = _analysis(item["result"])
+        result[key] = _analysis(item["result"], regions[index])
     return result
 
 
@@ -405,7 +494,8 @@ def encode_workspace(regions, analyses, sources, state) -> dict:
     identities = {id(region): index for index, region in enumerate(regions)}
     _require(set(analyses) <= set(identities), "分析结果引用了不存在的区域")
     return {"regions": [_region_payload(region) for region in regions],
-            "analyses": [{"region_index": identities[key], "result": _analysis_payload(result)}
+            "analyses": [{"region_index": identities[key],
+                          "result": _analysis_payload(result, regions[identities[key]])}
                          for key, result in analyses.items()],
             "sources": sources_list(sources), "state": normalize_state(state, regions)}
 

@@ -62,6 +62,7 @@ def pump_until(predicate, timeout=5):
 
 class ControlledPredictor:
     library = None
+    be_grid = np.linspace(700., 800., 1001)  # 与 PhasePredictor 相同的接口：分析线程按它记录变换链
 
     def __init__(self, phase="iron", fail=False):
         self.started = threading.Event()
@@ -70,7 +71,7 @@ class ControlledPredictor:
         self.fail = fail
         _PENDING.append(self)
 
-    def predict(self, region):
+    def predict(self, region, n_mc=20):  # 与 PhasePredictor.predict 同签名：界面分析显式传入采样次数
         self.started.set()
         assert self.release.wait(5), "测试没有释放后台预测"
         if self.fail:
@@ -278,7 +279,7 @@ def test_a_failing_test_leaves_no_running_thread_to_abort_the_process(tmp_path):
         "from autoxps.gui.workers import AnalysisWorker\n"
         "class Sleeping:\n"
         "    library = None\n"
-        "    def predict(self, region):\n"
+        "    def predict(self, region, n_mc=20):\n"
         "        for _ in range(5000):  # 睡到被打断为止\n"
         "            if QThread.currentThread().isInterruptionRequested():\n"
         "                raise RuntimeError('interrupted')\n"

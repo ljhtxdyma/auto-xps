@@ -7,6 +7,7 @@ from __future__ import annotations
 from PySide6.QtCore import QThread, Signal
 
 from autoxps.core.model import XPSRegion
+from autoxps.core.processing import MAX_SHIFT_EV, MC_SAMPLES, processing_record
 from autoxps.fit.refine import refine
 from autoxps.ml.predict import PhasePredictor
 
@@ -26,7 +27,7 @@ class AnalysisWorker(QThread):
     def run(self) -> None:  # QThread 入口
         self.progress.emit(f"[分析中] {self._region.name}：CNN 推理…")
         try:
-            result = self._predictor.predict(self._region)
+            result = self._predictor.predict(self._region, n_mc=MC_SAMPLES)
         except Exception as exc:  # noqa: BLE001 —— 线程边界统一报错
             self.failed.emit(f"CNN 分析失败: {exc}")
             return
@@ -36,6 +37,9 @@ class AnalysisWorker(QThread):
         result["refined"] = self._safe_refine(result["fractions"])
         if self.isInterruptionRequested():
             return
+        # 变换链记录使用与上面两次调用相同的采样次数和漂移范围，记录的即实际用的。
+        result["processing"] = processing_record(
+            self._region, self._predictor.be_grid, refined=result["refined"])
         result["_source_region"] = self._region
         self.finished_ok.emit(result)
 
@@ -44,6 +48,6 @@ class AnalysisWorker(QThread):
             return None
         try:
             return refine(self._region, self._predictor.library, init_fractions=init_fractions,
-                          cancel_requested=self.isInterruptionRequested)
+                          max_shift=MAX_SHIFT_EV, cancel_requested=self.isInterruptionRequested)
         except Exception:  # noqa: BLE001 —— 精修失败不阻塞 CNN 结果
             return None

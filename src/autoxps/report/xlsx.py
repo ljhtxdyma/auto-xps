@@ -14,6 +14,7 @@ import numpy as np  # noqa: E402
 import xlsxwriter  # noqa: E402
 
 from autoxps.core.model import XPSRegion  # noqa: E402
+from autoxps.core.processing import processing_notes  # noqa: E402
 from autoxps.core.provenance import BYTES_KEY, SHA256_KEY  # noqa: E402
 from autoxps.core.results import (  # noqa: E402
     SCOPE_NOTE, VALIDATION_NOTE, aligned_refined_fractions, analysis_notes, model_counts_scale,
@@ -278,13 +279,16 @@ def _write_summary_sheet(
         ws.write(row, 0, "R²")
         ws.write(row, 1, round(refined.r_squared, 4))
         row += 1
-    row = _write_summary_context(wb, ws, row, region, energy_shift=energy_shift)
+    row = _write_summary_context(wb, ws, row, region, energy_shift=energy_shift,
+                                 processing=(cnn or {}).get("processing"))
     if png_path.exists():
         ws.insert_image(row + 1, 0, str(png_path))
 
 
-def _write_summary_context(wb, ws, row: int, region, energy_shift: float = 0.0) -> int:
-    """保留结果表原有行位置，随后追加数据来源、源文件指纹与解释说明。"""
+def _write_summary_context(
+    wb, ws, row: int, region, energy_shift: float = 0.0, processing=None,
+) -> int:
+    """保留结果表原有行位置，随后追加数据来源、源文件指纹、解释说明与变换链。"""
     ws.write(row, 0, "数据源")
     ws.write(row, 1, _source_path(region))
     ws.write(row + 1, 0, "能量校准 (eV)")
@@ -296,10 +300,14 @@ def _write_summary_context(wb, ws, row: int, region, energy_shift: float = 0.0) 
     note_format = wb.add_format({"text_wrap": True, "font_color": "#555555"})
     ws.merge_range(row + 4, 0, row + 4, 2, _UNCERTAINTY_NOTE, note_format)
     ws.set_row(row + 4, 90)
+    ws.write(row + 5, 0, "变换链")
+    ws.write(row + 5, 1, processing_notes({"processing": processing}),
+             wb.add_format({"text_wrap": True, "valign": "top"}))
+    ws.set_row(row + 5, 120)
     ws.set_column(0, 0, 35)
     ws.set_column(1, 1, 36)
     ws.set_column(2, 2, 20)
-    return row + 5
+    return row + 6
 
 
 def _write_figure(

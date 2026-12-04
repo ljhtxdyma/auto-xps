@@ -83,6 +83,15 @@ _EXT_LOADERS = {
     ".pro": _load_spe,
     ".dset": _load_dset,
 }
+_LOADER_NAMES = {
+    read_two_column: "两列文本", _load_vamas: "VAMAS", _load_kfitting: "KherveFitting 工程",
+    _load_avantage: "Avantage 工作簿", _load_vgd: "VGD", _load_spe: "PHI SPE", _load_dset: "Kratos DSET",
+}
+
+
+def _loader_name(loader) -> str:
+    """解析器的显示名称；名称表之外的加载器退回它的函数名，取名不影响导入。"""
+    return _LOADER_NAMES.get(loader) or getattr(loader, "__name__", None) or "未知解析器"
 
 
 def sniff_and_import(path: str | Path) -> ImportResult:
@@ -175,6 +184,8 @@ def _import_by_extension(path: Path) -> ImportResult:
         return regions
     if not regions:
         raise ValueError(f"{path.name} 中没有有效光谱")
+    for region in regions:  # 记下实际读取这个文件的解析器；变换链记录从这里取名称
+        region.meta["importer"] = _loader_name(loader)
     result = reported_file(_bind_regions(regions, path), path)
     for unreadable in record_digest(result):
         result.add_issue(unreadable, "source_digest_unavailable", "warning",
