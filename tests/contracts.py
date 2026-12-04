@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import sys
@@ -42,6 +43,26 @@ _TESTS = Path(os.path.normcase(str(Path(__file__).resolve().parent)))
 _PROJECT = _TESTS.parent
 _STDLIB = tuple(Path(os.path.normcase(str(root))) for root in (sys.base_prefix, sys.base_exec_prefix))
 _LIBRARY_DIRS = {"site-packages", "dist-packages"}
+_PRODUCTION_PACKAGES = ("autoxps", "autoxps_vamas")
+_production_roots: tuple[Path, ...] | None = None
+
+
+def _package_roots() -> tuple[Path, ...]:
+    """被测包实际所在的位置：源码树、公开克隆的导出目录，或安装后的 site-packages。
+    第一次用到时才解析：那时 sys.path 和已导入的模块都已就绪。"""
+    global _production_roots
+    if _production_roots is None:
+        roots = []
+        for name in _PRODUCTION_PACKAGES:
+            module = sys.modules.get(name)
+            try:
+                spec = module.__spec__ if module is not None else importlib.util.find_spec(name)
+            except (ModuleNotFoundError, ValueError):
+                spec = None
+            for location in getattr(spec, "submodule_search_locations", None) or ():
+                roots.append(Path(os.path.normcase(str(Path(location).resolve()))))
+        _production_roots = tuple(roots)
+    return _production_roots
 
 
 class _FixtureAbort(BaseException):
@@ -107,6 +128,8 @@ def _frame_kind(filename: str) -> str:
     if not os.path.isabs(filename):
         return "other"  # 冻结模块等没有源文件位置的帧
     path = Path(os.path.normcase(filename))
+    if any(path.is_relative_to(root) for root in _package_roots()):
+        return "production"  # 被测包自己的帧先于目录名判断：从 wheel 安装到 site-packages 的 autoxps 仍是生产代码
     if _LIBRARY_DIRS.intersection(path.parts) or any(path.is_relative_to(root) for root in _STDLIB):
         return "library"
     if path.is_relative_to(_TESTS):

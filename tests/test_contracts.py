@@ -200,6 +200,21 @@ def test_an_exception_is_judged_by_whether_its_traceback_passes_through_producti
     assert not contracts.through_production(starved)
 
 
+def test_the_package_under_test_is_production_code_wherever_it_is_installed(monkeypatch, tmp_path):
+    """被测包的位置以它实际被导入的位置为准：装进 site-packages（从 wheel 验证）之后，它自己的帧
+    仍是生产代码，同在 site-packages 的其他包才是库。"""
+    installed = Path(os.path.normcase(str(tmp_path / "venv" / "Lib" / "site-packages")))
+    monkeypatch.setattr(contracts, "_production_roots", (installed / "autoxps", installed / "autoxps_vamas"))
+    assert contracts._frame_kind(str(installed / "autoxps" / "core" / "model.py")) == "production"
+    assert contracts._frame_kind(str(installed / "autoxps_vamas" / "vamas.py")) == "production"
+    assert contracts._frame_kind(str(installed / "numpy" / "linalg.py")) == "library"
+    monkeypatch.setattr(contracts, "_production_roots", None)  # 真实位置：按当前导入到的包重新解析
+    from autoxps.core import model
+
+    package = Path(os.path.normcase(str(Path(model.__file__).resolve().parent)))
+    assert any(package.is_relative_to(root) for root in contracts._package_roots())
+
+
 def test_the_runner_sees_escaped_production_exceptions_as_assertions(tmp_path):
     """兜底规则在钩子里的效果：没有写契约的调用把异常留给用例、让用例退出程序、或让夹具抛出，
     运行器看到的都是调用阶段的 AssertionError；测试代码自己的异常保持原来的类型。子进程用
