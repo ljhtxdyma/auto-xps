@@ -174,6 +174,37 @@ def test_worker_result_carries_the_record_of_what_it_did():
             "bg0": [0., 0.4], "bg1": [-0.1, 0.1]}}
 
 
+def test_worker_delivers_the_result_when_the_record_cannot_be_made(monkeypatch):
+    """记录失败不丢分析结果：结果照常交付、不带记录，进度栏说明原因。"""
+    from PySide6.QtWidgets import QApplication
+
+    from autoxps.gui import workers
+    from autoxps.ml.models import RegressionCNN
+    from autoxps.ml.predict import PhasePredictor
+
+    QApplication.instance() or QApplication([])
+    grid = np.linspace(770., 840., 701)
+    predictor = call(PhasePredictor, call(RegressionCNN, len(grid), 3), ["A", "B", "C"], grid)
+    measured = call(XPSRegion, "g", grid[100:601], np.exp(-((grid[100:601] - grid[300]) / 1.2) ** 2) * 300 + 20)
+    worker = call(workers.AnalysisWorker, predictor, measured)
+    got, failures, messages = [], [], []
+    worker.finished_ok.connect(got.append)
+    worker.failed.connect(failures.append)
+    worker.progress.connect(messages.append)
+
+    def cannot_record(*args, **kwargs):
+        raise RuntimeError("grid cannot be used for resampling")
+
+    monkeypatch.setattr(workers, "processing_record", cannot_record)
+    call(worker.run)
+    assert len(got) == 1 and failures == []
+    result = call(getitem, got, 0)
+    assert "processing" not in result  # 没有记录就不附上：保存会话时不会被当成一份记录去校验
+    assert call(processing_notes, result) == UNRECORDED
+    assert any("变换链未能记录" in message and "resampling" in message for message in messages)
+    assert call(len, call(getitem, result, "fractions")) == 3  # CNN 结果与精修结果原样交付
+
+
 # ---------- 解析器名称 ----------
 
 def test_import_records_which_parser_read_the_file(tmp_path):
@@ -245,6 +276,19 @@ def test_smallest_valid_windows_are_accepted(tmp_path):
     assert call(getitem, loaded_result(path), "processing") == record
 
 
+def test_fractional_peak_and_sub_eV_shift_limit_are_accepted(tmp_path):
+    """计数率数据的峰高可以小于 1，漂移范围也可以小于 1 eV：都按原值记录并读回。"""
+    measured = call(XPSRegion, "rate", MEASURED, 0.1 * np.exp(-((MEASURED - 785.) / 2.) ** 2) + 0.01)
+    fitted = refined(diagnostics=diagnostics())
+    record = call(processing_record, measured, GRID, refined=fitted, max_shift=0.5)
+    require(0. < record["normalisation_peak"] < 1., "峰高应小于 1")
+    require(record["refine"]["max_shift_eV"] == 0.5, "漂移范围应按给定的 0.5 eV 记录")
+    assert record["refine"]["bounds"]["shift_eV"] == [-0.5, 0.5]
+    path = tmp_path / "rate.json"
+    call(save_workspace, path, [measured], {id(measured): analysis(record, fitted)}, [], {})
+    assert call(getitem, loaded_result(path), "processing") == record
+
+
 @pytest.mark.parametrize("field,value", [
     ("version", 2), ("version", True), ("version", 1.),
     ("parser", ["a"]), ("parser", {"importer": "VAMAS", "traces": [1]}), ("parser", {"hv": float("nan")}),
@@ -253,9 +297,11 @@ def test_smallest_valid_windows_are_accepted(tmp_path):
     ("grid", {"start_eV": 780., "stop_eV": 789.5, "step_eV": 0.5, "points": 21}),
     ("grid", {"start_eV": 780., "stop_eV": 790., "step_eV": -0.5, "points": 21}),
     ("grid", {"start_eV": 780., "stop_eV": 790., "step_eV": 0.5, "points": 2.}),
+    ("grid", {"start_eV": 780., "stop_eV": 790., "step_eV": 0.5, "points": 21.}),  # 数值对、类型不对
     ("measured", {"start_eV": 781.5, "stop_eV": 789., "points": 9}),
     ("measured", {"start_eV": 781., "stop_eV": 789., "points": 10}),
     ("measured", {"start_eV": 789., "stop_eV": 781., "points": 9}),
+    ("measured", {"start_eV": 781., "stop_eV": 789., "points": 9.}),
     ("overlap_points", 16), ("overlap_points", 0), ("overlap_points", True), ("overlap_points", 17.),
     ("normalisation_peak", 0.), ("normalisation_peak", -1.), ("normalisation_peak", True),
     ("mc_samples", 0), ("mc_samples", 2.), ("mc_samples", True),
@@ -337,8 +383,10 @@ def test_summary_sheet_and_diagnostics_carry_the_chain(tmp_path):
     call(export_integrated_report, integrated, [(measured, without)])
     with closing(openpyxl.load_workbook(single)) as book:
         labels = [row[0] for row in book["Summary"].values]
+        require("变换链" in labels, f"汇总页应有“变换链”一行，实际首列：{labels}")
         index = labels.index("变换链")
         assert book["Summary"].cell(index + 1, 2).value == CHAIN
         assert list(book["诊断"].values)[1][5].endswith(CHAIN)
     with closing(openpyxl.load_workbook(integrated)) as book:
+        require(len(list(book["诊断"].values)) == 2, "整合报告的诊断页应有一行区域数据")
         assert list(book["诊断"].values)[1][5].endswith(UNRECORDED)

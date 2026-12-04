@@ -38,10 +38,19 @@ class AnalysisWorker(QThread):
         if self.isInterruptionRequested():
             return
         # 变换链记录使用与上面两次调用相同的采样次数和漂移范围，记录的即实际用的。
-        result["processing"] = processing_record(
-            self._region, self._predictor.be_grid, refined=result["refined"])
+        record = self._safe_processing_record(result)
+        if record is not None:
+            result["processing"] = record
         result["_source_region"] = self._region
         self.finished_ok.emit(result)
+
+    def _safe_processing_record(self, result) -> dict | None:
+        """记录只描述过程：记录失败不丢分析结果，结果照常交付，说明里如实写“未记录”。"""
+        try:
+            return processing_record(self._region, self._predictor.be_grid, refined=result["refined"])
+        except Exception as exc:  # noqa: BLE001 —— 记录失败不阻塞结果
+            self.progress.emit(f"[提示] 变换链未能记录：{exc}")
+            return None
 
     def _safe_refine(self, init_fractions):
         if self._predictor.library is None:
