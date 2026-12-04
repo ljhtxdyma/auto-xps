@@ -1,8 +1,10 @@
 """化学态识别引擎：把教材知识库的"金律"施加到实测谱上。
 
 对每个区域：
-1. 荷电校准（金律 0）：有 C1s 区域时按吸附碳 284.8 eV 求全局位移
-2. 主峰提取：线性背景 + 平滑 + 局部极大
+1. 荷电校准（金律 0）：有可靠的 C1s 吸附碳峰时按 284.8 eV 求全局位移；峰与噪声不可分时
+   剖析循环沿用同位置的校准，否则保留原轴并把归属标为"荷电未校准"
+2. 主峰提取：线性背景 + 平滑 + 局部极大；主峰净高不足 3 倍计数噪声的谱算作没有峰
+   （只有计数噪声的窄扫照样找得到"峰"，候选的峰位降为"证据不足"，也不算元素存在的证据）
 3. 化学态打分（归一化偏差 z）：
    - 峰位 z_be = |BE实测 − BE参考| / max(σ, 0.2)
    - 俄歇动能 z_auger、修正俄歇参数 z_alpha（最强判据，能解开 Cu0/Cu+ 简并）
@@ -17,12 +19,13 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from autoxps.core.model import XPSRegion
-from autoxps.core.context import effective_shift, orbital_name, sample_key
+from autoxps.core.context import orbital_name, sample_key
 from autoxps.knowledge.textbook import CrossCheck, ElementKB, TextbookKB
 
 _FORMULA_TOKEN_RE = re.compile(r"^(?:[A-Z][a-z]?\d*)+$")
 _ELEMENT_RE = re.compile(r"[A-Z][a-z]?")
 _ALWAYS_ALLOWED = {"H"}  # XPS 无法探测氢，不要求含氢化学态补测氢谱
+_CORE_LEVEL_RE = re.compile(r"^([A-Z][a-z]?)\s*[\s._(-]*\d")  # 元素符号后紧跟壳层数：Cu2p3、C 1s、C1s scan
 
 
 def _formula_elements(state_name: str) -> set[str]:
@@ -39,11 +42,11 @@ def _formula_elements(state_name: str) -> set[str]:
 
 
 def _presence(all_regions: list[XPSRegion], kb: TextbookKB, shift: float) -> set[str]:
-    """同样本已测核心轨道的可用峰支持；无支持只表示证据缺口。"""
+    """同样本已测核心轨道的可用峰支持；无支持只表示证据缺口。只有计数噪声的窄扫不算支持。"""
     symbols: set[str] = set()
     for r in all_regions:
         element = _primary_element(r, kb)
-        if element is not None and _has_reference_peak(r, element, shift):
+        if element is not None and _peak_clear_of_noise(r) and _has_reference_peak(r, element, shift):
             symbols.add(element.symbol)
     return symbols
 
@@ -62,6 +65,9 @@ def _has_reference_peak(region: XPSRegion, element: ElementKB, shift: float) -> 
     )
 
 ADSORBED_C_C = 284.8  # 金律 0：吸附碳 C—C/C—H 校准参考
+_REFERENCE_EDGE_POINTS = 10  # 可靠峰的线性背景：谱的两端各取这么多点的中位数（见 _reference_peaks）
+_MIN_PEAK_SNR = 3.0  # 峰净高至少为计数噪声的 3 倍才算有峰：背景取两端中位数后，纯噪声谱的主峰不到 2.7 倍
+_NOISE_GAP = "主峰与噪声不可分"  # 证据缺口：谱上没有脱离计数噪声的峰，候选的峰位只是噪声极大值的位置
 _MIN_SIGMA = 0.2
 _VERDICTS = ((1.0, "高可信"), (2.0, "可信"), (3.5, "存疑"), (float("inf"), "不符"))
 
@@ -118,6 +124,7 @@ class RegionReport:
     assignments: list[Assignment] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     source: str = ""
+    calibration: str = ""  # 荷电位移的依据（ChargeShift.source）：手动、本组 C1s、沿用的同位置校准、未测 C1s 或未能校准
 
     @property
     def best(self) -> Assignment | None:
@@ -134,9 +141,8 @@ def net_counts(region: XPSRegion, shift: float = 0.0) -> tuple[np.ndarray, np.nd
     return be, np.maximum(counts - bg, 0.0)
 
 
-def find_peaks(region: XPSRegion, shift: float = 0.0, min_fraction: float = 0.08):
-    """返回 [(BE, 净高)]，按净高降序；平滑 + 局部极大 + 最小间距 3 点。"""
-    be, net = net_counts(region, shift)
+def _peaks_of_net(be: np.ndarray, net: np.ndarray, min_fraction: float = 0.08):
+    """净谱上的峰 [(BE, 净高)]，按净高降序：5 点平滑 + 局部极大 + 最小间距 3 点。"""
     if len(net) < 5 or net.max() <= 0:
         return []
     kernel = np.ones(5) / 5
@@ -144,6 +150,12 @@ def find_peaks(region: XPSRegion, shift: float = 0.0, min_fraction: float = 0.08
     threshold = smooth.max() * min_fraction
     peaks = _local_maxima(be, smooth, threshold)
     return _dedup_by_distance(peaks, 3 * (be[1] - be[0]))
+
+
+def find_peaks(region: XPSRegion, shift: float = 0.0, min_fraction: float = 0.08):
+    """返回 [(BE, 净高)]，按净高降序（峰的判据见 _peaks_of_net）。"""
+    be, net = net_counts(region, shift)
+    return _peaks_of_net(be, net, min_fraction)
 
 
 def _local_maxima(be: np.ndarray, smooth: np.ndarray, threshold: float):
@@ -166,18 +178,68 @@ def _dedup_by_distance(peaks: list[tuple[float, float]], min_sep: float):
     return kept
 
 
-def calibration_shift(regions: list[XPSRegion]) -> float:
-    """金律 0：以 C1s 吸附碳主峰对 284.8 eV 求全局荷电位移（无 C1s → 0）。"""
-    c1s = next((r for r in regions if _clean_name(orbital_name(r)) == "C1s"), None)
+def _is_c1s(region: XPSRegion) -> bool:
+    return _clean_name(orbital_name(region)) == "C1s"
+
+
+def _count_noise(counts: np.ndarray) -> float:
+    """计数噪声 σ：|一阶差分| 的中位数 × 1.0483（白噪声；峰与缓变背景几乎不影响中位数）。"""
+    return float(1.0483 * np.median(np.abs(np.diff(np.asarray(counts, dtype=float)))))
+
+
+def _reference_peaks(region: XPSRegion) -> list[tuple[float, float]]:
+    """谱上靠得住的峰 [(BE, 净高)]，按净高降序：峰的判据同 find_peaks，线性背景改过两端的 _REFERENCE_EDGE_POINTS
+    个点的中位数。荷电校准和"谱上有没有峰"（_peak_clear_of_noise）都看这里的峰高。
+
+    find_peaks 的背景线只过首尾两个计数点：单点的计数噪声会把整条净谱抬高或压低约 1 倍噪声，纯噪声谱的
+    "主峰"因此能到 3 倍噪声以上，看起来像可靠的参考。取中位数后这种整体偏移只剩约 0.3 倍噪声。
+    """
+    be, counts = region.be, region.counts
+    edge = max(1, min(len(counts) // 4, _REFERENCE_EDGE_POINTS))
+    x0, x1 = float(be[:edge].mean()), float(be[-edge:].mean())
+    if not x1 > x0:
+        return []
+    y0, y1 = float(np.median(counts[:edge])), float(np.median(counts[-edge:]))
+    slope = (y1 - y0) / (x1 - x0)
+    net = np.maximum(counts - (y0 + (be - x0) * slope), 0.0)
+    return _peaks_of_net(be, net)
+
+
+def _peak_clear_of_noise(region: XPSRegion) -> bool:
+    """谱的主峰与计数噪声可分：净高至少 _MIN_PEAK_SNR 倍计数噪声（峰见 _reference_peaks）；没有这样的峰 → False。"""
+    peaks = _reference_peaks(region)
+    return bool(peaks) and peaks[0][1] >= _MIN_PEAK_SNR * _count_noise(region.counts)
+
+
+def _charge_shift(c1s: XPSRegion | None) -> tuple[float | None, str]:
+    """C1s 吸附碳最低结合能的强峰（≥ 主峰 50%，且净高脱离噪声）对齐 284.8 eV；返回 (位移, 说明)。
+
+    位移为 None 表示这条 C1s 不是可靠的荷电参考：没有峰，或主峰与计数噪声不可分
+    （溅射掉表面碳的剖析循环、太弱的碳谱都是如此），此时从噪声极大值算出的"位移"是随机的。
+    """
     if c1s is None:
-        return 0.0
-    peaks = find_peaks(c1s, shift=0.0)
+        return None, "无 C1s"
+    peaks = _reference_peaks(c1s)
     if not peaks:
-        return 0.0
-    # 吸附碳取最低 BE 侧的强峰（避免 C-O/C=O 分量干扰校准）
-    strong = [p for p in peaks if p[1] >= 0.5 * peaks[0][1]]
+        return None, "C1s 无峰"
+    if not _peak_clear_of_noise(c1s):
+        return None, "C1s 主峰与噪声不可分"
+    floor = _MIN_PEAK_SNR * _count_noise(c1s.counts)
+    # 吸附碳取最低 BE 侧的强峰（避免 C-O/C=O 分量干扰校准）；与噪声不可分的鼓包不算强峰
+    strong = [p for p in peaks if p[1] >= max(0.5 * peaks[0][1], floor)]
     be_low = min(p[0] for p in strong)
-    return float(ADSORBED_C_C - be_low)  # 位移 = 参考 − 实测（加到实测轴上）
+    return float(ADSORBED_C_C - be_low), "C1s 吸附碳"  # 位移 = 参考 − 实测（加到实测轴上）
+
+
+def charge_shift(regions: list[XPSRegion]) -> tuple[float | None, str]:
+    """这组谱的 C1s 荷电位移及其依据（见 _charge_shift）；没有可靠的 C1s 参考时位移为 None。"""
+    return _charge_shift(next((r for r in regions if _is_c1s(r)), None))
+
+
+def calibration_shift(regions: list[XPSRegion]) -> float:
+    """金律 0：以 C1s 吸附碳主峰对 284.8 eV 求全局荷电位移（无 C1s 或参考不可靠 → 0）。"""
+    shift, _ = charge_shift(regions)
+    return 0.0 if shift is None else shift
 
 
 def _clean_name(name: str) -> str:
@@ -250,7 +312,16 @@ def identify_region(
         if assignment is not None:
             report.assignments.append(assignment)
     report.assignments.sort(key=lambda a: a.z_total)
+    _mark_noise_only(region, report.assignments)
     return report
+
+
+def _mark_noise_only(region: XPSRegion, assignments: list[Assignment]) -> None:
+    """主峰与噪声不可分的谱：候选的峰位只是噪声极大值的位置，每条归属带上证据缺口（可信级随之降为证据不足）。"""
+    if _peak_clear_of_noise(region):
+        return
+    for assignment in assignments:
+        assignment.evidence_gaps.append(_NOISE_GAP)
 
 
 @dataclass
@@ -265,8 +336,8 @@ class _ScoreContext:
 
 
 def _ke_of_main_peak(auger_region: XPSRegion | None, hv: float, shift: float) -> float | None:
-    """俄歇区域最强峰的动能（无俄歇区域 → None）。"""
-    if auger_region is None:
+    """俄歇区域最强峰的动能（无俄歇区域，或其主峰与噪声不可分 → None）。"""
+    if auger_region is None or not _peak_clear_of_noise(auger_region):
         return None
     peaks = find_peaks(auger_region, shift=shift)
     return hv - peaks[0][0] if peaks else None
@@ -351,11 +422,14 @@ def _new_report(
 
 
 def _primary_element(region: XPSRegion, kb: TextbookKB) -> ElementKB | None:
-    """俄歇区域与未知元素 → None（不作为主识别对象）。"""
-    token = _clean_name(orbital_name(region)).upper()
-    if any(k in token for k in ("LMM", "LM2", "LM3", "KLL")):
+    """元素的芯能级区域 → 元素；俄歇区域、宽谱与认不出的命名 → None（不作为主识别对象）。"""
+    token = _clean_name(orbital_name(region))
+    # 只有"元素符号 + 壳层数"的命名（Cu2p3、C 1s、C1s scan）才是芯能级区域。按前缀取元素会把
+    # 宽谱 Su1s（PHI）当成 S、Custom2 当成 Cu、Wide 当成 W，俄歇谱 Cu LMM 也会被当成芯能级。
+    match = _CORE_LEVEL_RE.match(token)
+    if match is None:
         return None
-    return kb.find_by_region(orbital_name(region))
+    return kb.elements.get(match.group(1))
 
 
 def _match_orbital(region: XPSRegion, element: ElementKB) -> str:
@@ -369,19 +443,106 @@ def _match_orbital(region: XPSRegion, element: ElementKB) -> str:
 def identify_all(
     regions: list[XPSRegion], kb: TextbookKB, manual_shifts: dict[str, float] | None = None,
 ) -> list[RegionReport]:
-    """按样本校准与归属，C1s、俄歇及跨元素判据仅取同一样本。"""
+    """按样本校准与归属，C1s、俄歇及跨元素判据仅取同一样本。
+
+    未能校准的样本（有 C1s 却没有可靠参考峰）保留原轴，每条归属都带上"荷电未校准"的证据缺口，
+    可信级随之降为"证据不足"，而不是按原轴给出高可信结论。
+    """
     groups: dict[str, list[XPSRegion]] = {}
     for region in regions:
         groups.setdefault(sample_key(region), []).append(region)
-    shifts = {
-        key: effective_shift(group[0], group, manual_shifts)
+    resolved = {
+        key: resolved_shift(group[0], regions, manual_shifts)
         for key, group in groups.items()
     }
     reports = []
     for region in regions:
         key = sample_key(region)
-        report = identify_region(region, kb, groups[key], shift=shifts[key])
+        shift = resolved[key]
+        report = identify_region(region, kb, groups[key], shift=shift.value)
         if report is not None:
             report.source = str(region.meta.get("source_path") or region.meta.get("source", ""))
+            report.calibration = shift.source
+            if shift.gap:
+                report.warnings.append(shift.gap)
+                for assignment in report.assignments:
+                    assignment.evidence_gaps.append(shift.gap)
             reports.append(report)
     return reports
+
+
+@dataclass(frozen=True)
+class ChargeShift:
+    """一个样本组的有效荷电位移及其依据。"""
+
+    value: float
+    gap: str = ""  # 非空：未能校准，归属结论必须提示复核
+    source: str = ""  # 位移的依据：手动、本组 C1s、沿用的同位置剖析循环；未测 C1s；未校准，保留原轴
+
+
+def _cycle_family(region: XPSRegion) -> tuple[str, str] | None:
+    """剖析循环所属的校准族：同一来源文件的同一位置。溅射掉表面碳的循环沿用同族的校准。"""
+    cycle = region.meta.get("cycle_index")
+    if cycle is None or not region.meta.get("source_path"):
+        return None
+    return str(region.meta["source_path"]), str(region.meta.get("phi_area_id"))
+
+
+def _unresolved_shift(reason: str) -> ChargeShift:
+    """没能校准时的零位移及其依据：没测 C1s 的样本不校准也不标注（"没测"不是"不可靠"）；
+    有 C1s 却不可靠的保留原轴并标注。"""
+    if reason == "无 C1s":
+        return ChargeShift(0.0, source="未测 C1s")
+    return ChargeShift(0.0, f"荷电未校准：{reason}", "未校准，保留原轴")
+
+
+def _first_member_of_each_sample(regions: list[XPSRegion]) -> dict[str, XPSRegion]:
+    """每个样本组在 regions 里的第一条谱（用来按组遍历同一位置的剖析循环）。"""
+    first: dict[str, XPSRegion] = {}
+    for candidate in regions:
+        first.setdefault(sample_key(candidate), candidate)
+    return first
+
+
+def _c1s_of_each_sample(regions: list[XPSRegion]) -> dict[str, XPSRegion]:
+    """每个样本组的第一条 C1s 谱（没测 C1s 的组不在表里）。"""
+    reference: dict[str, XPSRegion] = {}
+    for candidate in regions:
+        key = sample_key(candidate)
+        if key not in reference and _is_c1s(candidate):
+            reference[key] = candidate
+    return reference
+
+
+def _inherited_shift(
+    region: XPSRegion, regions: list[XPSRegion], manual_shifts: dict[str, float] | None,
+) -> ChargeShift | None:
+    """同一来源文件、同一位置的其他剖析循环的校准：优先它们的手动值，其次可靠的 C1s；没有可沿用的返回 None。"""
+    family = _cycle_family(region)
+    if family is None:
+        return None
+    reference = _c1s_of_each_sample(regions)
+    for other, member in _first_member_of_each_sample(regions).items():
+        if _cycle_family(member) != family:
+            continue
+        if manual_shifts is not None and other in manual_shifts:
+            return ChargeShift(float(manual_shifts[other]), source="沿用同位置的手动荷电校准")
+        inherited, _ = _charge_shift(reference.get(other))
+        if inherited is not None:
+            cycle = member.meta.get("cycle_index")
+            return ChargeShift(inherited, source=f"沿用同位置剖析循环 {cycle + 1}的 C1s 校准")
+    return None
+
+
+def resolved_shift(
+    region: XPSRegion, regions: list[XPSRegion], manual_shifts: dict[str, float] | None = None,
+) -> ChargeShift:
+    """有效荷电位移：手动 › 本组 C1s › 同一位置其他剖析循环（的手动值或 C1s）› 不校准。"""
+    key = sample_key(region)
+    if manual_shifts is not None and key in manual_shifts:
+        return ChargeShift(float(manual_shifts[key]), source="手动荷电校准")
+    shift, reason = _charge_shift(_c1s_of_each_sample(regions).get(key))
+    if shift is not None:
+        return ChargeShift(shift, source=reason)
+    inherited = _inherited_shift(region, regions, manual_shifts)
+    return inherited if inherited is not None else _unresolved_shift(reason)

@@ -111,11 +111,10 @@ def _import_sample_label(region: XPSRegion, path: Path) -> str | None:
 def effective_shift(
     region: XPSRegion, regions: list[XPSRegion], manual_shifts: dict[str, float] | None = None,
 ) -> float:
-    """本样本共同位移；显式手动零值也覆盖 C1s 自动校准。"""
-    key = sample_key(region)
-    if manual_shifts is not None and key in manual_shifts:
-        return float(manual_shifts[key])
-    from autoxps.identify.engine import calibration_shift
+    """本样本共同位移；显式手动零值也覆盖 C1s 自动校准。
 
-    group = [candidate for candidate in regions if sample_key(candidate) == key]
-    return calibration_shift(group)
+    没有可靠 C1s 参考的剖析循环沿用同一位置其他循环的校准（见 engine.resolved_shift）。
+    """
+    from autoxps.identify.engine import resolved_shift
+
+    return resolved_shift(region, regions, manual_shifts).value

@@ -1183,9 +1183,9 @@ class MainWindow(QMainWindow):
         if not reports:
             self._feedback("[提示] 未找到可归属的元素区域")
             return
-        shifts = {r.shift_applied for r in reports if r.shift_applied}
-        if shifts:
-            self._log_line(f"[金律] C1s 吸附碳校准位移 {next(iter(shifts)):+.2f} eV 已应用")
+        line = _calibration_log_line(reports)
+        if line:
+            self._log_line(line)
         self._fill_identify_table(reports)
         self._log_identify_reports(reports)
         self._focus_identify_tab()  # 结果就在眼前，不用在几十个区域页里找
@@ -1419,6 +1419,48 @@ def _cnn_view(analysis: dict) -> dict:
         "fractions": analysis["fractions"],
         "std": analysis["std"],
     }
+
+
+_CALIBRATION_NAMES = (  # 位移依据（引擎 ChargeShift.source 的开头）→ 日志里的说法
+    ("C1s 吸附碳", "按 C1s 吸附碳校准"),
+    ("手动荷电校准", "手动荷电校准"),
+    ("沿用同位置剖析循环", "沿用同位置剖析循环的校准"),
+    ("沿用同位置的手动荷电校准", "沿用同位置剖析循环的手动校准"),
+    ("未校准，保留原轴", "未能校准，保留原轴（归属标为证据不足）"),
+    ("未测 C1s", "未测 C1s，未做荷电校准（保留原轴）"),
+)
+
+
+def _calibration_name(source: str) -> str:
+    """位移依据在日志里的说法；认不出的依据返回空串。"""
+    return next((label for start, label in _CALIBRATION_NAMES if source.startswith(start)), "")
+
+
+def _shift_range_text(applied: set[float]) -> str:
+    """一类谱的荷电位移：只有一个值时写这个值，多个值时写范围与个数；都按原轴（位移为 0）时不写。"""
+    values = sorted(value for value in applied if value)
+    if len(values) == 1:
+        return f"，位移 {values[0]:+.2f} eV"
+    if values:
+        return f"，位移 {values[0]:+.2f}~{values[-1]:+.2f} eV（共 {len(values)} 个不同值）"
+    return ""
+
+
+def _calibration_log_line(reports) -> str:
+    """归属日志里的荷电校准说明：每种位移依据各写谱数与位移范围；报告不带位移依据时为空串。"""
+    counts: dict[str, int] = {}
+    shifts: dict[str, set[float]] = {}
+    for rep in reports:
+        name = _calibration_name(str(getattr(rep, "calibration", "")))
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+            shifts.setdefault(name, set()).add(rep.shift_applied)
+    parts = [
+        f"{name} {counts[name]} 条{_shift_range_text(shifts[name])}"
+        for _, name in _CALIBRATION_NAMES
+        if name in counts
+    ]
+    return ("[金律] 荷电校准：" + "；".join(parts)) if parts else ""
 
 
 def _identify_row_values(rep) -> list[str]:

@@ -32,7 +32,9 @@ def peak(name, center, lo=None, hi=None, n=401, flat=False):
 
 
 def candidate(region, kb, regions, state, shift=0.):
-    hits = [a for a in call(identify_region, region, kb, regions, shift).assignments if a.state == state]
+    report = call(identify_region, region, kb, regions, shift)
+    assert report is not None, f"{region.name} 应给出归属报告"
+    hits = [a for a in report.assignments if a.state == state]
     assert hits, f"归属表应包含 {state}"
     return hits[0]
 
@@ -152,10 +154,16 @@ def test_missing_evidence_does_not_hide_measured_disagreement(z, prefix):
 def test_best_and_z_order_do_not_reward_completeness(kb):
     copper = peak("Cu2p", 932.43)
     report = call(identify_region, copper, kb, [copper])
+    assert report is not None, "Cu2p 应给出归属报告"
     oxide = candidate(copper, kb, [copper], "Cu2O")
     metal = candidate(copper, kb, [copper], "Cu(0)")
     assert oxide.z_total < metal.z_total
-    assert report.assignments.index(oxide) < report.assignments.index(metal)
+
+    def position(assignment):
+        assert assignment in report.assignments, "归属表应包含该候选"
+        return report.assignments.index(assignment)
+
+    assert position(oxide) < position(metal)
     complete = call(Assignment, "complete", 100., .3)
     incomplete = call(Assignment, "incomplete", 100., .1, evidence_gaps=["O1s"])
     vetoed = call(Assignment, "contradicted", 100., 0., veto_reasons=["伴峰缺失"])

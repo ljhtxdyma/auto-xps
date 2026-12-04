@@ -1,4 +1,5 @@
 """样本身份、真实来源及样本级荷电/辅助谱隔离回归。"""
+from operator import getitem
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ from autoxps.core.importers import sniff_and_import
 from autoxps.core.model import XPSRegion
 from autoxps.identify.engine import identify_all
 from autoxps.knowledge.textbook import TextbookKB
+
 from contracts import call
 
 
@@ -157,7 +159,8 @@ def test_group_without_carbon_stays_uncalibrated_and_empty_input_is_valid(tmp_pa
     copper = call(bind_source, call(_peak, "Cu2p", 932.6), tmp_path / "copper.csv")
     assert call(effective_shift, copper, [carbon, copper]) == 0.0
     reports = call(identify_all, [carbon, copper], call(TextbookKB.load))
-    assert reports[1].shift_applied == 0.0
+    assert len(reports) == 2, "两条谱都应给出归属报告"
+    assert call(getattr, call(getitem, reports, 1), "shift_applied") == 0.0
     assert call(identify_all, [], call(TextbookKB.load)) == []
 
 
@@ -166,8 +169,9 @@ def test_cross_element_confirmation_never_borrows_foreign_oxygen(tmp_path):
     oxygen = call(bind_source, call(_peak, "O1s", 528.5), tmp_path / "first.vms")
     second = call(bind_source, call(_peak, "Li1s", 55.6), tmp_path / "second.vms")
     reports = call(identify_all, [first, oxygen, second], call(TextbookKB.load))
-    own = call(next, (a for a in reports[0].assignments if a.state == "Li_2O"))
-    foreign = call(next, (a for a in reports[2].assignments if a.state == "Li_2O"))
+    assert len(reports) == 3, "三条谱都应给出归属报告"
+    own = call(next, (a for a in call(getattr, call(getitem, reports, 0), "assignments") if a.state == "Li_2O"))
+    foreign = call(next, (a for a in call(getattr, call(getitem, reports, 2), "assignments") if a.state == "Li_2O"))
     assert not own.veto
     assert any(status == "通过" for _, status in own.cross)
     assert not foreign.veto and foreign.evidence_gaps
