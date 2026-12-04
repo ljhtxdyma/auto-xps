@@ -247,7 +247,13 @@ def t_export_report():
         workbook = openpyxl.load_workbook(path, data_only=True)
         try:
             checks.require(set(workbook.sheetnames) == {"Co2p", "诊断", "Summary"}, "Report sheets mismatch")
-            diagnostic = tuple(workbook["诊断"].values)[1]
+            rows = tuple(workbook["诊断"].values)
+            # 前七列按位置读，最后一列是数据工作表名；两者之间的列（来源指纹等）由各自的测试核对。
+            checks.require(rows[0][:7] == ("区域", "实际拟合点数", "峰高归一残差 RMSE", "残差 lag-1 相关",
+                                          "Durbin–Watson", "完整分析说明", "数据源")
+                           and rows[0][-1] == "数据工作表",
+                           "Diagnostic sheet layout changed; update this check with it")
+            diagnostic = rows[1]
             expected = refined.diagnostics
             values = np.asarray(diagnostic[1:5], dtype=float)
             recorded = np.asarray([expected.n_points, expected.residual_rmse,
@@ -256,7 +262,7 @@ def t_export_report():
                            "Exported diagnostics differ from this fit")
             checks.require(diagnostic[5] == analysis_notes(dict(cnn, refined=refined)),
                            "Exported diagnostic explanation differs from this fit")
-            checks.require(diagnostic[7] == "Co2p", "Diagnostic data sheet identity mismatch")
+            checks.require(diagnostic[-1] == "Co2p", "Diagnostic data sheet identity mismatch")
             sheet = workbook["Co2p"]
             checks.require(sheet.max_row == 830 and sheet.max_column == 3, "Exported data dimensions mismatch")
             values = np.asarray(list(sheet.iter_rows(min_row=2, values_only=True)), dtype=float)
