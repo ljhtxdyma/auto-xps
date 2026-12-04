@@ -1075,6 +1075,7 @@ def test_identify_rows_readback_and_export_pick(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
     call(win._on_export_clicked)
     import openpyxl
+    require(target.exists(), f"只有归属表也应能导出，实际没有生成文件：{target}")  # 导出失败只在状态栏提示
     wb_identify = openpyxl.load_workbook(target)
     assert "元素归属" in wb_identify.sheetnames
     assert wb_identify["元素归属"].cell(2, 1).value == "C1s"

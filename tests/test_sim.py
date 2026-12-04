@@ -86,11 +86,44 @@ def test_broaden_delta_peak_fwhm():
     counts[500] = 1.0 / STEP  # 面积 1 的 delta
     fwhm = 2.0
     out = call(broaden, counts, STEP, fwhm)
+    assert out.shape == counts.shape
     assert np.trapezoid(out, dx=STEP) == pytest.approx(1.0, rel=0.05)  # 面积守恒
     half = out.max() / 2
     above = out >= half
     width = above.sum() * STEP
     assert width == pytest.approx(fwhm, rel=0.3)
+
+
+def test_broaden_delta_response_is_the_truncated_unit_area_gaussian_kernel():
+    """δ 谱的响应就是核本身：σ = FWHM/2.3548/step 的离散高斯，截到 ±⌈4σ⌉ 个采样后归一化到单位面积，
+    输出与输入同长。"""
+    counts = np.zeros(41)
+    counts[20] = 1.0
+    fwhm = 0.8  # σ = 3.40 个采样，半径 14：核完整落在谱内
+    sigma = fwhm / 2.3548 / STEP
+    radius = int(np.ceil(4 * sigma))
+    assert radius == 14
+    x = np.arange(-radius, radius + 1)
+    kernel = np.exp(-0.5 * (x / sigma) ** 2)
+    kernel /= kernel.sum()
+    out = call(broaden, counts, STEP, fwhm)
+    assert out.shape == counts.shape
+    np.testing.assert_allclose(out[20 - radius:20 + radius + 1], kernel, rtol=1e-12, atol=0.0)
+    assert out[:20 - radius].tolist() == [0.0] * (20 - radius)
+    assert out[21 + radius:].tolist() == [0.0] * (20 - radius)
+
+
+def test_broaden_threshold_is_half_a_sample():
+    """σ 不足 0.5 个采样时不展宽（返回浮点副本）；刚超过 0.5 就按核展宽。"""
+    counts = np.zeros(21)
+    counts[10] = 5.0
+    untouched = call(broaden, counts, STEP, 0.1)  # σ = 0.42 个采样
+    assert untouched.dtype == float
+    np.testing.assert_array_equal(untouched, counts)
+    spread = call(broaden, counts, STEP, 0.13)  # σ = 0.55 个采样：开始展宽
+    assert spread.shape == counts.shape
+    assert spread[9] > 0.0 and spread[11] > 0.0
+    assert spread.max() < 5.0
 
 
 def test_poisson_noise_hits_target_snr():
@@ -102,6 +135,22 @@ def test_poisson_noise_hits_target_snr():
     peak_zone = counts > counts.max() * 0.5  # 只在峰区度量（方差随计数变化）
     measured = counts.max() / residual[peak_zone].std()
     assert 0.6 * snr < measured < 1.6 * snr
+
+
+def test_poisson_noise_keeps_the_mean_at_every_point_and_the_peak_scale():
+    """噪声谱逐点期望等于原谱（峰的期望计数 = SNR²），幅度尺度不变；峰高不足 1 的谱同样可以加噪。
+    取 400 次平均：各点均值的统计误差远小于容差。"""
+    x = np.arange(401) * STEP
+    counts = 100 * np.exp(-((x - 20.0) ** 2) / 2.0) + 5.0  # 峰 105 ≠ SNR²
+    snr = 20.0
+    rng = np.random.default_rng(11)
+    draws = np.stack([call(add_poisson_noise, counts, snr, rng) for _ in range(400)])
+    assert draws.shape == (400, 401)
+    np.testing.assert_allclose(draws.mean(axis=0), counts, rtol=0.02, atol=0.6)
+    small = counts / 250.0  # 峰 0.42
+    small_draws = np.stack([call(add_poisson_noise, small, snr, rng) for _ in range(400)])
+    np.testing.assert_allclose(small_draws.mean(axis=0), small, rtol=0.02, atol=0.006)
+    raises(ValueError, add_poisson_noise, np.zeros(10), snr, np.random.default_rng(0), match="全零谱")
 
 
 def test_tougaard_adds_nonnegative_tail():
@@ -122,6 +171,16 @@ def test_tougaard_impulse_response_is_the_u2_loss_kernel(c):
     kernel = 10.0 * loss_eV / (c + loss_eV**2) ** 2
     kernel[0] = 0.0
     np.testing.assert_allclose(call(tougaard_background, counts, STEP, 10.0, c), kernel, rtol=1e-12, atol=0.0)
+
+
+def test_tougaard_default_c_is_1643():
+    """不传 C 时取 1643.0。"""
+    counts = np.zeros(101)
+    counts[0] = 1.0
+    loss_eV = np.arange(101) * STEP
+    kernel = 10.0 * loss_eV / (1643.0 + loss_eV**2) ** 2
+    kernel[0] = 0.0
+    np.testing.assert_allclose(call(tougaard_background, counts, STEP, 10.0), kernel, rtol=1e-12, atol=0.0)
 
 
 def test_gauss_is_normalised_to_area_and_centred():
@@ -151,6 +210,7 @@ def test_default_loss_is_the_listed_peak_plus_vacuum_excitation():
     expected = call(gauss, x, 5.0, 0.15, 8.0) + call(vacuum_excitation, x, 1.0, 2.0, 2.0, 50.0)
     np.testing.assert_allclose(loss, expected, rtol=1e-12)
     assert len(loss) == len(x)
+    np.testing.assert_array_equal(call(build_loss, "default", step=STEP), loss)  # 不传 e_max 时取 150.0
     raises(ValueError, build_loss, "unknown gas", step=STEP)
 
 
@@ -210,3 +270,24 @@ def test_window_mask_contiguous_and_seeded():
     assert len(nonzero) == 50
     assert nonzero[-1] - nonzero[0] == 49  # 连续窗口
     assert (out[nonzero] == counts[nonzero]).all()
+
+
+def test_window_mask_start_is_drawn_over_every_contiguous_position():
+    """窗口起点在 [0, n − width] 上抽样：n = 10、保留一半时，6 个位置都要能出现，窗口恰为 5 个点。"""
+    counts = np.ones(10)
+    starts = set()
+    for seed in range(300):
+        out = call(window_mask, counts, np.random.default_rng(seed), 0.5)
+        assert out.sum() == 5.0
+        starts.add(int(np.flatnonzero(out)[0]))
+    assert starts == set(range(6))
+
+
+def test_window_mask_keeps_at_least_two_points():
+    """按比例算出的窗口不足 2 个点时保留 2 个点。"""
+    counts = np.arange(1.0, 5.0)
+    out = call(window_mask, counts, np.random.default_rng(0), 0.25)  # int(4 × 0.25) = 1
+    kept = np.flatnonzero(out)
+    assert len(kept) == 2
+    assert kept[1] == kept[0] + 1
+    assert (out[kept] == counts[kept]).all()

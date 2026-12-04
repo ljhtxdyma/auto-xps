@@ -117,6 +117,25 @@ def test_excel_exports_full_case_notes_and_unrounded_diagnostic_values(tmp_path,
         assert ws["A2"].hyperlink is None
 
 
+@pytest.mark.parametrize("note,height", [
+    ("短说明", 90),  # 下限
+    ("字" * 300, 105),  # 15 × (0 个换行 + 300 // 50 + 1)；300 // 51 已是 5，字符数阈值不能变
+    ("行\n" * 29 + "行", 409),  # 30 行本应 450，封顶 409
+])
+def test_diagnostics_row_height_follows_the_note_length(tmp_path, monkeypatch, note, height):
+    """诊断页说明行的行高随说明长度增长：每个换行和每 50 个字符各计一行，每行 15 磅，
+    夹在 90 与 409 之间（409 是 Excel 允许的最大行高）。"""
+    from autoxps.report import xlsx
+
+    region, result = _case("Co2p", call(FitDiagnostics, 4, .1, .5, 1.))
+    monkeypatch.setattr(xlsx, "analysis_notes", lambda result: note)
+    out = _export(tmp_path / "height.xlsx", region, result, False)
+    with closing(openpyxl.load_workbook(out)) as wb:
+        require("诊断" in wb.sheetnames, "单区域报告应有诊断页")
+        assert wb["诊断"].cell(2, 6).value == note
+        assert wb["诊断"].row_dimensions[2].height == height
+
+
 @pytest.mark.parametrize("integrated", [False, True])
 def test_excel_source_columns_are_sized_to_show_whole_values(tmp_path, integrated):
     """诊断页新增的三列要能读全：指纹列放得下一个完整的 SHA-256，字节数列放得下 TB 级的字节数，

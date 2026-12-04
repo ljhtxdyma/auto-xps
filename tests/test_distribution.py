@@ -143,7 +143,9 @@ def test_runtime_probe_runs_all_real_paths_without_raw_spectra(monkeypatch):
         assert check["values"]["cnn_fraction_sum"] == pytest.approx(1.0, abs=1e-6)
         assert check["values"]["mc_samples"] == 5  # 报告写明的采样数
     assert requested == [5, 5, 5]  # 与实际向 CNN 请求的一致
-    assert report["checks"]["knowledge"]["values"]["be_measured"] == pytest.approx(284.8)
+    knowledge = report["checks"]["knowledge"]["values"]
+    assert knowledge["be_measured"] == pytest.approx(284.8)
+    assert knowledge["shift_applied"] == pytest.approx(-0.5, abs=1e-6)  # 合成峰在 285.3：自动校准移动了 0.5 eV
     assert report["checks"]["vamas"]["values"] == {"regions": 1, "points": 5, "peak_be": 284.8}
     nap = report["checks"]["nap"]["values"]
     assert set(nap) == {"gas", "pressure_mbar", "distance_mm", "imfp_nm", "scattering_fraction"}

@@ -11,6 +11,12 @@ from autoxps.report.xlsx import export_integrated_report, export_report
 from contracts import call, raises, require
 
 
+def _sheet(book, name):
+    """按名称取工作表；工作表不存在时报断言，而不是测试代码里的 KeyError。"""
+    require(name in book.sheetnames, f"工作簿应有工作表“{name}”，实际：{book.sheetnames}")
+    return book[name]
+
+
 def _analysis(name="Co2p", source="sample.csv"):
     region = call(XPSRegion,
         name=name, be=np.array([780.0, 781.0, 782.0]),
@@ -45,11 +51,11 @@ def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_p
         tmp_path / "single.xlsx", region, result, result["refined"], energy_shift=shift,
     )
     wb = openpyxl.load_workbook(out)
-    data = np.asarray(list(wb[region.name].values)[1:], dtype=float)
+    data = np.asarray(list(_sheet(wb, region.name).values)[1:], dtype=float)
     np.testing.assert_allclose(data[:, 0], region.be + shift)
     np.testing.assert_allclose(data[:, 1], region.counts)
     np.testing.assert_allclose(data[:, 2], region.counts)
-    summary = list(wb["Summary"].values)
+    summary = list(_sheet(wb, "Summary").values)
     metadata = {row[0]: row[1] for row in summary if row[0]}
     for label in ("数据源", "能量校准 (eV)", "BE 范围 (eV)"):
         # 不确定度说明的合并范围若向上延伸，这几行会被合并单元格吞掉：按断言报出，不是测试代码里的 KeyError
@@ -77,7 +83,7 @@ def test_integrated_report_separates_methods_and_tracks_each_sources_calibration
         energy_shifts=shifts,
     )
     wb = openpyxl.load_workbook(out)
-    overview = wb["总览"]
+    overview = _sheet(wb, "总览")
     assert [overview.cell(6, c).value for c in range(1, 10)] == [
         "区域", "相", "CNN分数", "CNN采样标准差", "精修分数", "精修R²",
         "拟合漂移(eV)", "数据源", "能量校准(eV)",
@@ -93,11 +99,11 @@ def test_integrated_report_separates_methods_and_tracks_each_sources_calibration
                                (9, second.meta["source_path"], -0.8)]:
         assert rows[row][7:9] == (source, shift)
     for sheet_name, region in [("Co2p", first), ("Co2p~2", second)]:
-        data = np.asarray(list(wb[sheet_name].values)[1:], dtype=float)
+        data = np.asarray(list(_sheet(wb, sheet_name).values)[1:], dtype=float)
         np.testing.assert_allclose(data[:, 0], region.be + shifts[id(region)])
         np.testing.assert_allclose(data[:, 1], region.counts)
     np.testing.assert_allclose(
-        np.asarray(list(wb["Co2p"].values)[1:], dtype=float)[:, 2], first.counts,
+        np.asarray(list(_sheet(wb, "Co2p").values)[1:], dtype=float)[:, 2], first.counts,
     )
     assert "不是精修置信区间" in overview.cell(5, 1).value
 
@@ -150,10 +156,29 @@ def test_integrated_report_case_insensitive_names_and_default_shifts(tmp_path):
     wb = openpyxl.load_workbook(out)
     expected_data_sheets = ["Co2p", "CO2P~2", "总览~2", "元素归属~2", "-------"]
     assert wb.sheetnames == ["总览", *expected_data_sheets, "诊断"]
-    assert wb["诊断"].cell(1, 1).value == "区域"
-    assert wb["诊断"].max_row == len(names) + 1
+    assert _sheet(wb, "诊断").cell(1, 1).value == "区域"
+    assert _sheet(wb, "诊断").max_row == len(names) + 1
     assert len({name.casefold() for name in wb.sheetnames}) == len(wb.sheetnames)
     assert "CO2P~2" in wb.sheetnames and "总览~2" in wb.sheetnames
     for sheet_name in expected_data_sheets:
-        ws = wb[sheet_name]
+        ws = _sheet(wb, sheet_name)
         assert ws.cell(2, 1).value == 780.0
+def test_integrated_report_numbers_repeated_names_in_order(tmp_path):
+    """同名区域依次加 ~2、~3……序号递增。"""
+    regions_and_results = [_analysis(name="Co2p") for _ in range(3)]
+    out = call(export_integrated_report, tmp_path / "names.xlsx", regions_and_results)
+    wb = openpyxl.load_workbook(out)
+    assert wb.sheetnames == ["总览", "Co2p", "Co2p~2", "Co2p~3", "诊断"]
+
+
+def test_diagnostics_sheet_column_widths(tmp_path):
+    """诊断页列宽：区域 24，四个数值列同为 23，说明 110，数据源 48，指纹 66，字节数 14，数据工作表 24。
+    读回的宽度带固定内边距（约 0.71），比较整数部分。"""
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    out = call(export_report, tmp_path / "single.xlsx", region, result, result["refined"])
+    wb = openpyxl.load_workbook(out)
+    widths = {(column.min, column.max): int(column.width)
+              for column in _sheet(wb, "诊断").column_dimensions.values()}
+    assert widths == {(1, 1): 24, (2, 5): 23, (6, 6): 110, (7, 7): 48,
+                      (8, 8): 66, (9, 9): 14, (10, 10): 24}

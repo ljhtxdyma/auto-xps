@@ -76,6 +76,51 @@ def test_converged_shirley_satisfies_its_own_equation():
     assert (np.diff(s) >= -1e-12).all()
 
 
+def test_shirley_end_windows_take_five_points_when_the_spectrum_is_short():
+    """不足 300 个点时，低 BE 端的底取最前 5 个点，高 BE 端的平台取最后 5 个点：第 6 个点和倒数第 6 个点不参与。"""
+    y = np.full(60, 10.0)
+    y[5] = 4.0
+    y[-6] = 200.0
+    y[-5:] = 20.0
+    bg = call(shirley_background, y, STEP)
+    assert bg[0] == pytest.approx(10.0, abs=1e-12)  # 左端是底
+    assert bg[-1] == pytest.approx(20.0, abs=1e-9)  # 右端贴上 10 + (20 − 10)
+
+
+def test_shirley_step_below_one_count_is_still_the_full_step():
+    """台阶不足 1 个计数、面积不足 1 时照常迭代：底和平台的下限只在两者相等时起作用。"""
+    y = np.full(100, 10.0)
+    y[-5:] = 10.5  # 面积 0.5 × 5 × 0.1 = 0.25
+    bg = call(shirley_background, y, STEP)
+    assert bg[0] == pytest.approx(10.0, abs=1e-12)
+    assert bg[-1] == pytest.approx(10.5, abs=1e-9)
+
+
+def test_shirley_background_of_a_spectrum_without_a_step_is_the_floor():
+    """高 BE 端平台不高于低 BE 端的底时没有损失台阶：背景就是底（最前 5 个点的最小值），不抬升。"""
+    y = 10.0 - 0.02 * np.arange(100)
+    np.testing.assert_allclose(call(shirley_background, y, STEP), 9.92, atol=1e-9)
+
+
+def test_shirley_background_iterates_twelve_times_by_default(monkeypatch):
+    from autoxps.fit import backgrounds
+
+    integrals = []
+    original = backgrounds.cumulative_trapezoid
+
+    def counting(*args, **kwargs):
+        integrals.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(backgrounds, "cumulative_trapezoid", counting)
+    y = 10.0 + 100.0 * np.exp(-0.5 * ((np.arange(200) - 80.0) / 15.0) ** 2)
+    call(shirley_background, y, STEP)
+    assert len(integrals) == 12
+    integrals.clear()
+    call(shirley_background, y, STEP, 3)
+    assert len(integrals) == 3
+
+
 def test_refine_recovers_known_mixture(library):
     grid = library.grid
     matrix = library.matrix()
@@ -83,7 +128,10 @@ def test_refine_recovers_known_mixture(library):
     truth = np.array([0.2, 0.5, 0.3])
     clean = matrix.T @ truth
     require(clean.shape == grid.shape, "混合谱应与参考网格同长")
-    clean = call(shift_x, call(broaden, clean, STEP, 0.6), 1.2, STEP)  # 已知漂移+展宽
+    broadened = call(broaden, clean, STEP, 0.6)  # 已知展宽：长度不变
+    require(broadened.shape == clean.shape, "展宽不改变谱长")
+    clean = call(shift_x, broadened, 1.2, STEP)  # 已知漂移
+    require(clean.shape == grid.shape, "漂移不改变谱长")
     y = clean + 0.05 + 0.03 * np.linspace(0, 1, 701)  # 底与线性
     region = call(XPSRegion, name="synthetic", be=grid, counts=y * 1000.0)
     result = call(refine, region, library)
