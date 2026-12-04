@@ -1,5 +1,6 @@
 """Explicit KherveFitting sample rows survive import, calibration, GUI and sessions."""
 import json
+from operator import getitem
 
 import numpy as np
 import pytest
@@ -59,7 +60,8 @@ def test_two_rows_use_their_own_carbon_auger_and_explicit_cross_check(tmp_path, 
 @pytest.mark.parametrize("name", ["unknown", "Cu2p3", "Fe2p3", "C1s2", "C1s1_2"])
 def test_ambiguous_or_unresolved_regions_are_isolated_and_explained(tmp_path, name):
     path = project(tmp_path, {"C1s": spectrum(284.8), name: spectrum(932.6)}, {"0": "a", "1": "b", "3": "c"})
-    first, second = call(sniff_and_import, path)
+    packed = call(sniff_and_import, path)
+    first, second = call(getitem, packed, 0), call(getitem, packed, 1)
     assert call(sample_key, first) != call(sample_key, second)
     assert "分组待确认" in call(sample_label, second)
     assert "按区域隔离" in second.meta["identity_warning"]
@@ -69,7 +71,8 @@ def test_ambiguous_or_unresolved_regions_are_isolated_and_explained(tmp_path, na
 @pytest.mark.parametrize("name", ["CuLM2", "CuLM3", "Co2p3/2"])
 def test_natural_trailing_digits_are_kept_as_row_zero(tmp_path, name):
     path = project(tmp_path, {"C1s": spectrum(284.8), name: spectrum(780.)}, {"0": "a", "1": "b"})
-    first, second = call(sniff_and_import, path)
+    packed = call(sniff_and_import, path)
+    first, second = call(getitem, packed, 0), call(getitem, packed, 1)
     assert call(sample_key, first) == call(sample_key, second)
     assert call(orbital_name, second) == name == second.name
 

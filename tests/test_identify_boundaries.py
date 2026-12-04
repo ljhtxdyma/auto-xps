@@ -1,4 +1,6 @@
 """识别引擎里不依赖知识库数据的取值约定：峰匹配容差、平滑核、局部极大窗口、俄歇谱配对与轨道表匹配。"""
+from operator import getitem
+
 import numpy as np
 import pytest
 
@@ -41,7 +43,8 @@ def test_reference_peak_matches_within_three_sigmas_with_a_floor(sigma, accepted
 
 def test_peak_height_is_the_five_point_smoothed_net_height():
     """净高按 5 点滑动平均给出，尺度与净谱一致（归一化核）。"""
-    _, net = call(net_counts, spectrum(780.))
+    packed = call(net_counts, spectrum(780.))
+    _, net = call(getitem, packed, 0), call(getitem, packed, 1)
     expected = float(np.convolve(net, np.ones(5) / 5, mode="same").max())
     peaks = call(find_peaks, spectrum(780.))
     assert [round(be, 6) for be, _ in peaks] == [780.]

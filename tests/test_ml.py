@@ -1,5 +1,6 @@
 """PyTorch 模型 / 数据集 / 训练测试。"""
 import json
+from operator import getitem
 from pathlib import Path
 
 import h5py
@@ -38,7 +39,8 @@ def test_model_forward_simplex(tiny_h5):
 
 
 def test_load_splits_sizes(tiny_h5):
-    train_ds, val_ds, test_ds = call(load_splits, tiny_h5, seed=0)
+    packed = call(load_splits, tiny_h5, seed=0)
+    train_ds, val_ds, test_ds = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert len(train_ds) == 51  # 80%
     assert len(val_ds) == 6  # 10%
     assert len(test_ds) == 7  # 余数
@@ -72,7 +74,8 @@ def test_load_splits_rejects_bad_frac(tiny_h5):
 
 def test_load_splits_asymmetric_frac_sizes(tiny_h5):
     """非对称比例的精确尺寸（杀死 frac 下标等价变异）。"""
-    train_ds, val_ds, test_ds = call(load_splits, tiny_h5, seed=0, frac=(0.8, 0.15, 0.05))
+    packed = call(load_splits, tiny_h5, seed=0, frac=(0.8, 0.15, 0.05))
+    train_ds, val_ds, test_ds = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert len(train_ds) == 51
     assert len(val_ds) == 9  # int(64*0.15)
     assert len(test_ds) == 4  # 余数
@@ -84,7 +87,8 @@ def test_train_overfits_single_batch(tiny_h5, tmp_path):
 
     torch.manual_seed(0)
     model = call(RegressionCNN, n_points=701, n_classes=3)
-    train_ds, _, _ = call(load_splits, tiny_h5, seed=0)
+    packed = call(load_splits, tiny_h5, seed=0)
+    train_ds, _, _ = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     x, y = train_ds.tensors
     x, y = x[:8], y[:8]
     opt = torch.optim.Adam(model.parameters(), lr=2e-3)
@@ -113,7 +117,8 @@ def test_mc_predict_reports_uncertainty(tiny_h5):
     model = call(RegressionCNN, n_points=701, n_classes=3, p_dropout=0.5)
     model.eval()
     x = torch.rand(3, 1, 701)
-    mean, std = call(mc_predict, model, x, n=16)
+    packed = call(mc_predict, model, x, n=16)
+    mean, std = call(getitem, packed, 0), call(getitem, packed, 1)
     assert mean.shape == (3, 3) and std.shape == (3, 3)
     assert np.allclose(mean.sum(axis=1), 1.0, atol=1e-4)
     assert (std >= 0).all()

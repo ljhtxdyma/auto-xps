@@ -1,5 +1,6 @@
 """GUI 冒烟测试（offscreen）。"""
 from pathlib import Path
+from operator import getitem
 
 import numpy as np
 import pytest
@@ -349,14 +350,15 @@ def test_residual_curve_window_and_offset(qapp):
     scale = float(region.counts.max())
 
     win._view_flags["residual"] = True
-    be, y = call(win._residual_curve, refined, scale)
+    packed = call(win._residual_curve, refined, scale)
+    be, y = call(getitem, packed, 0), call(getitem, packed, 1)
     assert be.min() >= region.be.min() - 1e-9
     assert be.max() <= region.be.max() + 1e-9
     assert y.max() < 0.0  # 含 0.18·scale 下移偏置，与主曲线明确分离
     # 完美拟合 → 残差带应贴着 -0.18·scale 偏置线
     assert abs(float(y.max()) + 0.18 * scale) < 0.05 * scale
 
-    names = [name for name, _, _ in call(win._visible_components, refined, scale)]
+    names = [call(getitem, component, 0) for component in call(win._visible_components, refined, scale)]
     assert names == ["Co3O4"]  # 零分量 Co metal 不进图例
 
     win._view_flags["residual"] = False
@@ -531,7 +533,7 @@ def test_visible_components_threshold_and_scale(qapp):
         model_curve=np.zeros(50),
         phase_curves=[("微幅", np.full(50, 0.01))],
     )
-    assert [name for name, _, _ in call(win._visible_components, zero, 1.0)] == ["微幅"]
+    assert [call(getitem, component, 0) for component in call(win._visible_components, zero, 1.0)] == ["微幅"]
 
 
 def test_canvas_basics_margins_anchor_grid(qapp):

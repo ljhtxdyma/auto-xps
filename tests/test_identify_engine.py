@@ -1,5 +1,6 @@
 """化学态识别引擎测试：真实赛默飞数据 + 合成谱。"""
 from pathlib import Path
+from operator import getitem
 
 import numpy as np
 import pytest
@@ -196,7 +197,7 @@ def test_engine_kill_batch_peak_detection():
     """峰检测常数杀灭批：5 点下限/零谱、索引 2 起点、去重距离与保留逻辑。"""
     def _peaks(counts):
         be = np.linspace(100, 100 + len(counts) - 1, len(counts))
-        return [round(b, 2) for b, _ in call(find_peaks,
+        return [round(call(getitem, peak, 0), 2) for peak in call(find_peaks,
             call(XPSRegion, name="T", be=be, counts=np.asarray(counts, float)))]
 
     assert _peaks([1, 50, 60, 50, 1]) == [102.0]  # 恰 5 点可检
@@ -215,10 +216,12 @@ def test_net_counts_shift_and_linear_background():
     be = np.linspace(100, 110, 21)
     counts = 2 * (be - 100) + 5  # 纯线性
     region = call(XPSRegion, name="T", be=be, counts=counts)
-    out_be, net = call(net_counts, region, shift=2.0)
+    packed = call(net_counts, region, shift=2.0)
+    out_be, net = call(getitem, packed, 0), call(getitem, packed, 1)
     assert out_be[0] == pytest.approx(102.0)
     assert np.allclose(net, 0.0, atol=1e-9)
-    be0, _ = call(net_counts, region)
+    packed = call(net_counts, region)
+    be0, _ = call(getitem, packed, 0), call(getitem, packed, 1)
     assert be0[0] == pytest.approx(100.0)  # 默认位移 0
 
 
@@ -292,14 +295,14 @@ def test_engine_kill_batch_round3(kb):
     # 0.5 eV 步距下峰距倍数：双峰 3.0 eV 都保留
     be = np.arange(100, 106.5, 0.5)
     c = np.array([0, 0, 100, 0, 0, 0, 0, 0, 90, 0, 0, 0, 0], dtype=float)[: len(be)]
-    peaks = [round(b, 2) for b, _ in call(find_peaks, call(XPSRegion, name="T", be=be, counts=c))]
+    peaks = [round(call(getitem, peak, 0), 2) for peak in call(find_peaks, call(XPSRegion, name="T", be=be, counts=c))]
     assert peaks == [101.0, 104.0]
     # 局部极大窗右端 i+3：i+4 处更强竞争峰不吞并窗内主峰
     be2 = np.arange(100, 109.5, 0.5)
     c2 = np.zeros(len(be2))
     c2[4] = 100
     c2[12] = 120
-    peaks2 = [round(b, 2) for b, _ in call(find_peaks, call(XPSRegion, name="T", be=be2, counts=c2))]
+    peaks2 = [round(call(getitem, peak, 0), 2) for peak in call(find_peaks, call(XPSRegion, name="T", be=be2, counts=c2))]
     assert peaks2 == [105.0, 107.0, 101.0, 103.0]
 
     # 无峰但有状态表：返回空报告而非越界

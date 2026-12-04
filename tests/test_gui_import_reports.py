@@ -1,5 +1,6 @@
 """统一导入报告在实际窗口和旧会话中的可见性及现场保留。"""
 from pathlib import Path
+from operator import getitem
 
 import numpy as np
 import pytest
@@ -149,7 +150,8 @@ def test_legacy_partial_sources_retain_reports_before_extend(tmp_path, monkeypat
     good, missing = str(tmp_path / "project.vgx"), str(tmp_path / "missing.csv")
     monkeypatch.setattr(workspace, "sniff_and_import",
                         lambda path: report if path == good else _raise(FileNotFoundError("已移动")))
-    data, note = call(workspace.load_legacy, [good, missing])
+    packed = call(workspace.load_legacy, [good, missing])
+    data, note = call(getitem, packed, 0), call(getitem, packed, 1)
     assert "恢复 1/2 个导入路径" in note and report.summary() in note
     assert "已移动" in note
     assert data["sources"] == [good] and data["regions"] == list(report)
@@ -161,7 +163,8 @@ def test_legacy_partial_sources_retain_reports_before_extend(tmp_path, monkeypat
 def test_legacy_issue_details_deduplicate_actual_source(tmp_path, monkeypatch):
     report = _partial_report(tmp_path)
     monkeypatch.setattr(workspace, "sniff_and_import", lambda path: report)
-    data, note = call(workspace.load_legacy, [str(tmp_path / "A.vgx"), str(tmp_path / "B.vgx")])
+    packed = call(workspace.load_legacy, [str(tmp_path / "A.vgx"), str(tmp_path / "B.vgx")])
+    data, note = call(getitem, packed, 0), call(getitem, packed, 1)
     assert len(data["regions"]) == 2  # 不删除明确要求再次导入的谱。
     assert len(data["import_details"]) == 3
     assert note.count("原始强度单位未声明") == 0  # 逐文件详情单独写日志。
@@ -174,7 +177,8 @@ def test_legacy_plain_list_results_are_supported(tmp_path, monkeypatch, empty):
     if empty:
         raises(ValueError, workspace.load_legacy, [str(tmp_path / "data.csv")], match="原工作现场已保留.*没有光谱")
     else:
-        data, note = call(workspace.load_legacy, [str(tmp_path / "data.csv")])
+        packed = call(workspace.load_legacy, [str(tmp_path / "data.csv")])
+        data, note = call(getitem, packed, 0), call(getitem, packed, 1)
         assert data["regions"] == regions and data["import_details"] == []
         assert "成功 1 文件 / 1 条谱" in note
 

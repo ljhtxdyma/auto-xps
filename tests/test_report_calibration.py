@@ -1,5 +1,6 @@
 """报告的能量校准、模型幅值、来源与不确定度语义回归。"""
 from types import SimpleNamespace
+from operator import getitem
 
 import numpy as np
 import openpyxl
@@ -29,14 +30,16 @@ def _analysis(name="Co2p", source="sample.csv"):
 
 
 def test_integrated_report_rejects_ambiguous_phase_assignment(tmp_path):
-    region, result = call(_analysis)
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
     result["refined"].phases = ["metal", "metal"]
     raises(ValueError, export_integrated_report, tmp_path / "invalid.xlsx", [(region, result)], match="相")
 
 
 @pytest.mark.parametrize("shift", [-1.3, 0.0, 2.1])
 def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_path, shift):
-    region, result = call(_analysis, source="sample-A/Co2p.csv")
+    packed = call(_analysis, source="sample-A/Co2p.csv")
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
     region.meta["source_path"] = "resolved-sample-A/Co2p.csv"
     out = call(export_report,
         tmp_path / "single.xlsx", region, result, result["refined"], energy_shift=shift,
@@ -61,8 +64,10 @@ def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_p
 
 
 def test_integrated_report_separates_methods_and_tracks_each_sources_calibration(tmp_path):
-    first, result = call(_analysis, source="first/Co2p.csv")
-    second, other_result = call(_analysis, source="second/Co2p.csv")
+    packed = call(_analysis, source="first/Co2p.csv")
+    first, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    packed = call(_analysis, source="second/Co2p.csv")
+    second, other_result = call(getitem, packed, 0), call(getitem, packed, 1)
     second.meta["source_path"] = "resolved-second/Co2p.csv"
     other_result["fractions"] = [0.1, 0.9]
     other_result["refined"] = None
@@ -101,7 +106,8 @@ def test_integrated_report_separates_methods_and_tracks_each_sources_calibration
 def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_path, monkeypatch, shift):
     from autoxps.report import xlsx
 
-    region, result = call(_analysis)
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
     closed_figures = []
     original_close = xlsx.plt.close
     monkeypatch.setattr(xlsx.plt, "close", closed_figures.append)
@@ -123,7 +129,8 @@ def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_p
 
 @pytest.mark.parametrize("name", ["Summary", "SUMMARY", "'Co:2p/scan*?'", "'", "x" * 30 + "'tail"])
 def test_single_report_sanitizes_data_sheet_and_reserves_summary(tmp_path, name):
-    region, _ = call(_analysis, name=name)
+    packed = call(_analysis, name=name)
+    region, _ = call(getitem, packed, 0), call(getitem, packed, 1)
     out = call(export_report, tmp_path / "names.xlsx", region, None, None)
     wb = openpyxl.load_workbook(out)
     assert len(wb.sheetnames) == 3

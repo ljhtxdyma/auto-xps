@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import struct
+from operator import getitem
 
 import h5py
 import numpy as np
@@ -53,7 +54,8 @@ def native_file(tmp_path, *, frames=1, dtype="f4", profile=False, ascending=Fals
 
 
 def mutate(path, *, text=None, word=None, field=None):
-    header, binary = call(separate_header, path.read_bytes())
+    packed = call(separate_header, path.read_bytes())
+    header, binary = call(getitem, packed, 0), call(getitem, packed, 1)
     if text:
         header = text(header)
     binary = bytearray(binary)
@@ -159,7 +161,8 @@ def test_rejects_unknown_unit_or_dtype(tmp_path, offset, value, message):
 
 def test_rejects_overlapping_trace_ranges_and_truncated_binary(tmp_path):
     path = native_file(tmp_path)
-    _, binary = call(separate_header, path.read_bytes())
+    packed = call(separate_header, path.read_bytes())
+    _, binary = call(getitem, packed, 0), call(getitem, packed, 1)
     first_offset = struct.unpack_from("<I", binary, 96)[0]
     mutate(path, word=(16 + 96 + 80, first_offset))
     raises(ValueError, read_phi, path, match="重叠")
@@ -199,7 +202,8 @@ def test_rejects_unknown_multiarea_and_inconsistent_profile_cycle_count(tmp_path
 @pytest.mark.parametrize("value", [-1., float("nan"), float("inf")])
 def test_invalid_counts_fail_without_clipping(tmp_path, value):
     path = native_file(tmp_path, regions=1)
-    _, binary = call(separate_header, path.read_bytes())
+    packed = call(separate_header, path.read_bytes())
+    _, binary = call(getitem, packed, 0), call(getitem, packed, 1)
     offset = struct.unpack_from("<I", binary, 96)[0]
     mutate(path, field=(offset, struct.pack("<f", value)))
     raises(ValueError, read_phi, path, match="负值|有限")
@@ -214,7 +218,8 @@ def test_legacy_single_api_warns_but_dispatch_rejects_tail_only(tmp_path):
 
 
 def test_header_delimiter_preserves_bytes_and_old_pc_comment():
-    text, payload = call(separate_header, b"SOFH\nComment: \xff\nEOFH\n\n\r\0tail")
+    packed = call(separate_header, b"SOFH\nComment: \xff\nEOFH\n\n\r\0tail")
+    text, payload = call(getitem, packed, 0), call(getitem, packed, 1)
     assert "\xff" in text
     assert payload == b"\n\r\0tail"
     for raw in (b"SOFH\nEOFH", b"BAD\nEOFH\n"):

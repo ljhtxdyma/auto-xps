@@ -81,7 +81,8 @@ def test_display_transforms():
     assert call(normalize_counts, np.zeros(5)).max() == 0.0  # 全零不炸
 
     region = call(XPSRegion, name="t", be=be, counts=noisy)
-    be2, c2 = call(display_arrays, region, smooth=True, normalize=True, shift=1.5)
+    packed = call(display_arrays, region, smooth=True, normalize=True, shift=1.5)
+    be2, c2 = call(getitem, packed, 0), call(getitem, packed, 1)
     assert be2[0] == pytest.approx(be[0] + 1.5)
     assert c2.max() == pytest.approx(1.0, abs=0.01)
     # 原始数据未被改动
@@ -266,7 +267,8 @@ def test_overlay_dialog_build_and_readback(qapp):
     win._regions = [call(XPSRegion, name=f"R{i}", be=be, counts=np.ones(30) * (i + 1))
                     for i in range(3)]
     win._current_region = win._regions[1]
-    dlg, listw = call(win._build_overlay_dialog)
+    packed = call(win._build_overlay_dialog)
+    dlg, listw = call(getitem, packed, 0), call(getitem, packed, 1)
     assert isinstance(listw, QListWidget) and listw.count() == 3
     assert call(win._checked_regions, listw) == [win._regions[1]]  # 当前区域预勾选
     listw.item(0).setCheckState(Qt.Checked)

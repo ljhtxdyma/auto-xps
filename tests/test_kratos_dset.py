@@ -261,7 +261,8 @@ def test_empty_spectrum_file_rejected(tmp_path):
 
 
 def test_raw_decoder_preserves_known_field_scope():
-    header, objects = call(parse_dset, SOURCE.read_bytes())
+    packed = call(parse_dset, SOURCE.read_bytes())
+    header, objects = call(getitem, packed, 0), call(getitem, packed, 1)
     assert header["major"] == 2
     assert objects[1].fields[5615]["scope"] == "transmission"
     assert objects[1].fields[12]["scope"] == "root"

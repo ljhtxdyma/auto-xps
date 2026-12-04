@@ -96,7 +96,8 @@ def test_dataset_rejects_structural_and_physical_invalid_arrays(tmp_path, update
 ], ids=["two-points", "one-phase"])
 def test_dataset_accepts_two_points_and_one_phase(tmp_path, updates, meta, shapes):
     """上一例覆盖了谱点数、相数下界之外的一侧；这里覆盖下界本身：恰好两个谱点、恰好一个相可以读取。"""
-    train, val, test = call(load_splits, _dataset(tmp_path / "smallest.h5", updates=updates, meta=meta))
+    packed = call(load_splits, _dataset(tmp_path / "smallest.h5", updates=updates, meta=meta))
+    train, val, test = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert [len(part) for part in (train, val, test)] == [16, 2, 2]
     assert (tuple(train.tensors[0].shape), tuple(train.tensors[1].shape)) == shapes
 
@@ -244,7 +245,8 @@ def test_actual_training_saves_reloadable_raw_model_and_metric_metadata(tmp_path
     assert summary["dataset_basis_source"] == ("legacy_assumed_raw_reference" if legacy else "explicit")
     assert summary["n_train"] == 16 and summary["n_val"] == 2
     restored = call(PhasePredictor.load, out, refs)
-    _, val, _ = call(load_splits, path, seed=7)
+    packed = call(load_splits, path, seed=7)
+    _, val, _ = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert call(_mae, restored.model, DataLoader(val, batch_size=1)) == pytest.approx(summary["best_val_mae"])
     prediction = call(restored.predict, call(XPSRegion, "test", grid, spectra[0]), n_mc=2)
     assert np.isfinite(call(getitem, prediction, "fractions")).all()

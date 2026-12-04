@@ -1,4 +1,6 @@
 """CNN 与精修列独立；坐标平移和计数单位在所有曲线中一致。"""
+from operator import getitem
+
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -180,5 +182,6 @@ def test_normalizer_preserves_tiny_positive_counts(peak):
     from autoxps.gui.canvas import display_arrays
 
     region = call(XPSRegion, "tiny", [1, 2, 3], [0., peak, 0.])
-    _, values = call(display_arrays, region, False, True, 0.)
+    packed = call(display_arrays, region, False, True, 0.)
+    _, values = call(getitem, packed, 0), call(getitem, packed, 1)
     np.testing.assert_allclose(values, [0., float(peak > 0), 0.])

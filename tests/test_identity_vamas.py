@@ -42,7 +42,8 @@ def _write(path, blocks, mode="MAP"):
 def test_map_equivalent_coordinates_share_identity_across_orbitals(tmp_path):
     path = _write(tmp_path / "map.vms", [("C", "1s", "sample A", "1", "-0"),
                                         ("O", "1s", "sample A", "1.0", "+0.000e999")])
-    first, second = call(read_vamas, path)
+    packed = call(read_vamas, path)
+    first, second = call(getitem, packed, 0), call(getitem, packed, 1)
     assert first.name == "C1s" and second.name == "O1s"
     assert call(sample_key, first) == call(sample_key, second)
     assert call(sample_key, first) == call(source_sample_key, path, "vamas-map", "sample A", "1e0", "0")
@@ -72,7 +73,8 @@ def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
     path = _write(tmp_path / "precise.vms", [("C", "1s", "A", x1, "2"),
                                             ("O", "1s", "A", x2, "2"),
                                             ("N", "1s", "A", x1+"000", "2")])
-    first, second, equivalent = call(read_vamas, path)
+    packed = call(read_vamas, path)
+    first, second, equivalent = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert call(sample_key, first) != call(sample_key, second)
     assert call(sample_key, first) == call(sample_key, equivalent)
     assert call(getitem, first.meta, "map_x") == x1
@@ -83,7 +85,8 @@ def test_map_more_than_28_significant_digits_remain_distinct(tmp_path):
 def test_map_extreme_exponents_are_compact_and_exact(tmp_path, x1, x2):
     path = _write(tmp_path / "exponent.vms", [("C", "1s", "A", x1, "0"),
                                              ("O", "1s", "A", x2, "0")])
-    first, equivalent = call(read_vamas, path)
+    packed = call(read_vamas, path)
+    first, equivalent = call(getitem, packed, 0), call(getitem, packed, 1)
     assert call(sample_key, first) == call(sample_key, equivalent)
     coordinates = json.loads(call(sample_key, first).removeprefix("sample:"))[-2:]
     assert len(coordinates[0]) < 20
@@ -107,7 +110,8 @@ def test_norm_import_keeps_legacy_metadata_and_group_identity(tmp_path):
     path = _write(tmp_path / "normal.vms", [("C", "1s", "A", "", ""),
                                            ("O", "1s", "A", "", ""),
                                            ("N", "1s", "B", "", "")], mode="NORM")
-    first, second, other = call(read_vamas, path)
+    packed = call(read_vamas, path)
+    first, second, other = call(getitem, packed, 0), call(getitem, packed, 1), call(getitem, packed, 2)
     assert first.meta == {"origin": "VAMAS", "group": "A", "hv": 1486.6,
                           "original_axis": "Binding Energy", "counts_unit": "counts/s", "scans": 3}
     imported = call(sniff_and_import, path)
