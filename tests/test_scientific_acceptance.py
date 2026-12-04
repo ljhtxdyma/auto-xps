@@ -84,6 +84,37 @@ def test_acceptance_rejects_nonfinite_or_reinterpreted_fwhm(fwhm):
     raises(ValueError, checks.fit_metrics, refined, ["A", "B"], match="FWHM")
 
 
+def test_refined_evidence_keeps_fit_diagnostics_and_says_when_absent():
+    from autoxps.core.fit_diagnostics import FitDiagnostics, ParameterBoundHit
+
+    assert checks.fit_metrics(fit(), ["A", "B"])["refined"]["diagnostics"] is None  # 旧结果没有诊断：不推算
+    measured = fit()
+    hit = call(ParameterBoundHit, "sigma_eV", "lower", .3, 0., 2., .0002)
+    measured.diagnostics = call(FitDiagnostics, 80, .012, .3, 1.7, bound_hits=(hit,))
+    evidence = checks.fit_metrics(measured, ["A", "B"])["refined"]["diagnostics"]
+    assert evidence == {
+        "n_points": 80, "residual_rmse": .012, "residual_lag1": .3, "durbin_watson": 1.7,
+        "bound_hits": [{"parameter": "sigma_eV", "side": "lower", "value": .3, "lower": 0., "upper": 2.,
+                        "tolerance": .0002}],
+        "note": "Descriptive fit diagnostics; not significance tests or refined confidence intervals",
+    }
+    measured.diagnostics = call(FitDiagnostics, 2, 0., None, None)  # 两点零残差：两个指标都未定义
+    evidence = checks.fit_metrics(measured, ["A", "B"])["refined"]["diagnostics"]
+    assert evidence["residual_lag1"] is None and evidence["durbin_watson"] is None and evidence["bound_hits"] == []
+
+
+@pytest.mark.parametrize("field,value", [
+    ("n_points", 101), ("n_points", 1), ("n_points", 80.),
+    ("residual_rmse", -1.0), ("residual_rmse", np.nan), ("residual_lag1", np.nan), ("durbin_watson", np.inf),
+])
+def test_acceptance_rejects_inconsistent_fit_diagnostics(field, value):
+    refined = fit()
+    diagnostics = SimpleNamespace(n_points=80, residual_rmse=.01, residual_lag1=.2, durbin_watson=1.5, bound_hits=())
+    setattr(diagnostics, field, value)
+    refined.diagnostics = diagnostics
+    raises(ValueError, checks.fit_metrics, refined, ["A", "B"])
+
+
 def test_missing_asset_is_failure_evidence(tmp_path):
     manifest, errors = checks.asset_manifest([tmp_path / "missing.pt"])
     assert manifest[0]["sha256"] is None
