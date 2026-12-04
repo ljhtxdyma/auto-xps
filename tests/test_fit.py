@@ -308,3 +308,18 @@ def test_optimizer_box_is_bounded_and_the_last_fraction_is_implicit():
     assert params["f_last"].value == pytest.approx(0.1)
     single = call(_build_params, 1, None, 1.0)
     assert single["f_last"].value == 1.0 and "f0" not in single  # 单相时最后一相就是全部
+
+
+def test_refine_reports_zero_r_squared_when_the_measured_window_has_no_variance(library):
+    """实测窗口落在参考网格上没有起伏时 R² 无定义：按 0 报告，不把无定义的商报成 1。"""
+    grid = library.grid
+    inner = grid[:401]  # 实测只覆盖网格前 401 点，窗口外补零，整条重采样谱因而不是平坦的
+    be = np.sort(np.concatenate([inner[:-1], (inner[:-1] + inner[1:]) / 2, inner[-1:]]))
+    counts = np.where(np.isin(be, grid), 100., 300.)  # 网格点上恒为 100，相邻中点处为 300
+    region = call(XPSRegion, name="aliased", be=be, counts=counts)
+    resampled = call(getattr, call(call(getattr, region, "resample_onto"), grid), "counts")
+    assert (resampled[:401] == 100.0).all() and (resampled[401:] == 0.0).all()  # 前提：窗口内没有起伏
+    result = call(refine, region, library)
+    require(result is not None, "混叠谱应完成精修")
+    assert result.r_squared == 0.0
+    assert np.isfinite(result.fractions).all() and abs(result.fractions.sum() - 1.0) < 1e-6

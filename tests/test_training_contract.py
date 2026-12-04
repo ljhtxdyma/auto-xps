@@ -1,6 +1,10 @@
 """训练契约回归：成对分割、输入失败、指标单位与新旧元数据。"""
+import contextlib
+import inspect
+import io
 import json
 from operator import getitem
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -252,6 +256,65 @@ def test_actual_training_saves_reloadable_raw_model_and_metric_metadata(tmp_path
     assert np.isfinite(call(getitem, prediction, "fractions")).all()
     assert (out / "log.csv").read_text().splitlines()[0] == "epoch,val_mae"
     assert path.read_bytes() == before
+
+
+def _scripted_fit(tmp_path, monkeypatch, values, epochs, patience):
+    """按脚本给出每轮的验证误差来驱动 _fit：最后一个值之后一直重复；不训练、不落盘。"""
+    import autoxps.ml.train as train_module
+    calls = []
+
+    def validation(model, loader):
+        calls.append(values[min(len(calls), len(values) - 1)])
+        return calls[-1]
+
+    saved = []
+    monkeypatch.setattr(train_module, "_train_epoch", lambda model, loader, opt: None)
+    monkeypatch.setattr(train_module, "_mae", validation)
+    monkeypatch.setattr(train_module.torch, "save", lambda state, path: saved.append(Path(path).name))
+    console = io.StringIO()
+    with contextlib.redirect_stdout(console):
+        result = call(train_module._fit, torch.nn.Linear(4, 3), None, None, None, epochs, patience, tmp_path)
+    return result, saved, console.getvalue().splitlines()
+
+
+def test_early_stopping_resets_after_each_improvement_and_reports_every_epoch(tmp_path, monkeypatch):
+    (best_mae, best_epoch, rows), saved, console = _scripted_fit(
+        tmp_path, monkeypatch, [3.0, 2.0, 2.5, 1.5, 1.5, 1.5, 9.0], epochs=20, patience=2)
+    assert rows == [(0, 3.0), (1, 2.0), (2, 2.5), (3, 1.5), (4, 1.5), (5, 1.5)]  # 连续 2 轮无改进即停
+    assert best_mae == 1.5 and best_epoch == 3
+    assert saved == ["best.pt"] * 3  # 第 1、2、4 轮改进时各存一次
+    assert console == [f"epoch {epoch + 1}/20  val_mae={mae:.4f}" for epoch, mae in rows]
+
+
+def test_summary_and_log_report_first_best_and_last_validation_error(tmp_path):
+    import autoxps.ml.train as train_module
+    rows = [(0, 3.0), (1, 2.0), (2, 2.5), (3, 1.5)]
+    summary = call(train_module._write_outputs, tmp_path, {"phases": ["A"]}, 1.5, 3, rows, 16, 2)
+    assert summary["val_mae_first"] == 3.0 and summary["val_mae_last"] == 1.5
+    assert summary["best_val_mae"] == 1.5 and summary["best_epoch"] == 3
+    assert summary["n_train"] == 16 and summary["n_val"] == 2 and summary["phases"] == ["A"]
+    written = (tmp_path / "best.json").read_text(encoding="utf-8")
+    assert written == json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False)
+    assert (tmp_path / "log.csv").read_text(encoding="utf-8") == "epoch,val_mae\n0,3\n1,2\n2,2.5\n3,1.5\n"
+
+
+def test_training_accepts_a_single_sample_validation_partition(tmp_path):
+    model = torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(4, 3))
+    out = tmp_path / "model"
+    summary = call(train, model, _dataset(tmp_path / "twelve.h5", n=12), epochs=1, out_dir=out)
+    assert summary["n_train"] == 9 and summary["n_val"] == 1
+    assert summary["best_epoch"] == 0 and 0 <= summary["best_val_mae"]
+    assert (out / "best.pt").exists()
+
+
+def test_training_defaults_are_the_documented_hyperparameters():
+    import autoxps.ml.train as train_module
+
+    parameters = inspect.signature(train_module.train).parameters
+    defaults = {name: parameters[name].default
+                for name in ("epochs", "batch_size", "lr", "patience", "out_dir", "seed", "device")}
+    assert defaults == {"epochs": 300, "batch_size": 128, "lr": 1e-3, "patience": 30,
+                        "out_dir": "data/models", "seed": 0, "device": "cpu"}
 
 
 @pytest.mark.parametrize("basis", ["peak_normalized_reference", "unknown", None, [], 1])

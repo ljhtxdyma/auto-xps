@@ -130,6 +130,7 @@ def test_text_rejects_second_label_or_concatenated_region(tmp_path, content):
                                    "BE (keV),I", "KE eV I", "BE keV I", "Kinetic Energy/eV,Counts",
                                    "Binding Energy / keV,Intensity", '"Kinetic Energy (eV)","Intensity"',
                                    "Kinetic Energy (eV) count rate", "# Kinetic Energy (eV),Counts",
+                                   "#Kinetic Energy (eV),Counts", "#Binding Energy (keV),Counts",
                                    "# BE (keV),I", "# Energy: keV", "# 能量：keV", "动能（eV）,强度",
                                    "结合能（keV） 强度", "动能 计数率", "Kinetic Energy / eV,Counts / s",
                                    "Binding Energy (keV),Photoelectron counts", "Kinetic Energy (joules),Intensity",
@@ -223,7 +224,8 @@ def test_vamas_nonfinite_secondary_variable_cannot_be_silently_discarded(tmp_pat
     raises(ValueError, read_vamas, path, match="VAMAS")
 
 
-@pytest.mark.parametrize("marker", ["# Region: O1s", "# Region O1s", "# Spectrum: second", "# 区域：O1s", "# O1s", "# Cu2p3/2"])
+@pytest.mark.parametrize("marker", ["# Region: O1s", "# Region O1s", "# Spectrum: second", "# 区域：O1s", "# O1s", "# Cu2p3/2",
+                                      "#Region: O1s", "#Cu2p3/2"])
 def test_text_comment_region_declaration_cannot_merge_a_second_region(tmp_path, marker):
     path = tmp_path / "regions.txt"
     path.write_text(f"# Region: C1s\n280 10\n281 20\n{marker}\n530 300\n531 100\n", encoding="utf-8")

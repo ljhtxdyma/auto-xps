@@ -69,6 +69,13 @@ def test_invalid_shift_bounds_are_rejected(shift):
     raises(ValueError, _build_params, 3, None, shift, match="漂移")
 
 
+def test_initial_fractions_are_held_away_from_pure_phases_before_normalising():
+    params = call(_build_params, 3, np.array([1.0, 0.0, 0.0]), 3.0)
+    assert params["f0"].value == pytest.approx(0.99 / 1.01) and params["f1"].value == pytest.approx(0.01 / 1.01)
+    assert (params["shift_eV"].min, params["shift_eV"].max) == (-3.0, 3.0)
+    assert params["f_last"].expr == "1 - (f0 + f1)"
+
+
 @pytest.mark.parametrize("failure", ["exception", "not_converged"])
 def test_optimizer_failure_is_not_reported_as_a_refined_result(predictor, monkeypatch, failure):
     import lmfit

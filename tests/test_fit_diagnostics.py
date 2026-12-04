@@ -238,6 +238,7 @@ def test_refine_measures_masked_model_residual_without_changing_prior_outputs(mo
     monkeypatch.setattr(refiner, "_phase_stack", model_with_unmeasured_outliers)
     monkeypatch.setattr(refiner, "measure_fit_diagnostics", capture_measurement)
     result = call(refiner.refine, region, library)
+    require(result is not None, "精修应返回结果")
     y = region.resample_onto(grid).counts
     y_norm = y / y.max()
     mask = (grid >= region.be[0]) & (grid <= region.be[-1])

@@ -170,7 +170,7 @@ def test_vgd_source_energy_scan_unit():
     """源能量扫描：Al/Mg 优先级、未命中回退。"""
     import struct as _struct
 
-    from autoxps.core.importers.vgd import HV_AL_KA, _scan_float32_in
+    from autoxps.core.importers.vgd import HV_AL_KA, HV_MG_KA, _scan_float32_in
 
     al_blob = b"\x00" * 8 + _struct.pack("<f", 1486.68)
     mg_blob = _struct.pack("<f", 1253.6)
@@ -178,7 +178,7 @@ def test_vgd_source_energy_scan_unit():
     assert call(_scan_float32_in, [mg_blob], 1480.0, 1490.0) is None
     assert call(_scan_float32_in, [mg_blob], 1250.0, 1260.0) == pytest.approx(1253.6)
     assert call(_scan_float32_in, [b"\x00" * 64], 1480.0, 1490.0) is None
-    assert HV_AL_KA == 1486.6
+    assert HV_AL_KA == 1486.6 and HV_MG_KA == 1253.6
 
 
 def test_vamas_clips_negative_baseline():

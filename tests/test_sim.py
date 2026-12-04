@@ -291,3 +291,127 @@ def test_window_mask_keeps_at_least_two_points():
     assert len(kept) == 2
     assert kept[1] == kept[0] + 1
     assert (out[kept] == counts[kept]).all()
+
+
+def test_default_augmentation_applies_each_optional_step_with_its_configured_probability(monkeypatch):
+    """不传配置时四个可选步骤各自按默认概率采用：窗口遮罩 0.5、散射 0.3、Tougaard 背景 0.5、线性背景 0.3。
+    固定种子连续调用 400 次，数每一步被采用的次数；容差 ±0.1 约为 4 个标准差。"""
+    from autoxps.sim import augment
+
+    names = ("window_mask", "_random_scatter", "tougaard_background", "add_linear_background")
+    calls = dict.fromkeys(names, 0)
+    originals = {name: getattr(augment, name) for name in names}
+
+    def counting(name):
+        def wrapper(*args, **kwargs):
+            calls[name] += 1
+            return originals[name](*args, **kwargs)
+        return wrapper
+
+    for name in names:
+        monkeypatch.setattr(augment, name, counting(name))
+    counts = np.full(701, 10.0)
+    rng = np.random.default_rng(20261204)
+    for _ in range(400):
+        call(augment.augment_random, counts, STEP, rng)
+    assert 160 <= calls["window_mask"] <= 240
+    assert 80 <= calls["_random_scatter"] <= 160
+    assert 160 <= calls["tougaard_background"] <= 240
+    assert 80 <= calls["add_linear_background"] <= 160
+
+
+def test_augmentation_optional_steps_are_off_at_probability_zero_and_always_on_at_one(monkeypatch):
+    """四个可选步骤的概率是"小于"比较：概率取 0 时一次也不采用，取 1 时每次都采用。概率 0.5 时比较方向
+    反过来结果相同，所以要用 0 和 1 来分辨。"""
+    from autoxps.sim import augment
+
+    names = ("window_mask", "_random_scatter", "tougaard_background", "add_linear_background")
+    calls = dict.fromkeys(names, 0)
+    originals = {name: getattr(augment, name) for name in names}
+
+    def counting(name):
+        def wrapper(*args, **kwargs):
+            calls[name] += 1
+            return originals[name](*args, **kwargs)
+        return wrapper
+
+    for name in names:
+        monkeypatch.setattr(augment, name, counting(name))
+    counts = np.full(701, 10.0)
+    rng = np.random.default_rng(7)
+    off = augment.AugmentConfig(window_prob=0.0, scatter_prob=0.0, tougaard_prob=0.0, linear_prob=0.0)
+    on = augment.AugmentConfig(window_prob=1.0, scatter_prob=1.0, tougaard_prob=1.0, linear_prob=1.0)
+    for _ in range(40):
+        call(augment.augment_random, counts, STEP, rng, off)
+    assert calls == dict.fromkeys(names, 0)
+    for _ in range(40):
+        call(augment.augment_random, counts, STEP, rng, on)
+    assert calls == dict.fromkeys(names, 40)
+
+
+def test_default_augmentation_draws_every_random_parameter_inside_its_documented_range(monkeypatch):
+    """默认配置下每个随机参数都落在 `AugmentConfig` 给出的范围里，而且两端都取得到：固定种子调用 400 次，
+    记录各步骤实际收到的参数。漂移 ±5 eV、半高宽 0.3~3.0 eV、信噪比 2~35、窗口保留比例 0.45~1、
+    散射概率 0.05~0.35、散射轮数 2~5、散射归一因子 0.6~1、Tougaard 的 B 为 3~25、线性背景斜率 ±0.005、
+    截距 0~0.02；损失函数的截止能量是 150 eV。两端各留 6/N 个范围的余量（N 是该参数的抽样次数）。"""
+    from autoxps.sim import augment
+
+    drawn = {name: [] for name in ("shift", "fwhm", "snr", "keep", "b", "slope", "offset", "e_max",
+                                   "inelastic_prob", "events", "norm_factor")}
+
+    def wrap(name, record):
+        original = getattr(augment, name)
+
+        def wrapper(*args, **kwargs):
+            record(*args, **kwargs)
+            return original(*args, **kwargs)
+        monkeypatch.setattr(augment, name, wrapper)
+
+    def linear(out, slope, offset):
+        drawn["slope"].append(slope)
+        drawn["offset"].append(offset)
+
+    def scatter(out, loss, **options):
+        drawn["inelastic_prob"].append(options["inelastic_prob"])
+        drawn["events"].append(options["n_events"])
+        drawn["norm_factor"].append(options["norm_factor"])
+
+    wrap("shift_x", lambda out, shift, step: drawn["shift"].append(shift))
+    wrap("broaden", lambda out, step, fwhm: drawn["fwhm"].append(fwhm))
+    wrap("add_poisson_noise", lambda out, snr, rng: drawn["snr"].append(snr))
+    wrap("window_mask", lambda out, rng, keep: drawn["keep"].append(keep))
+    wrap("tougaard_background", lambda out, step, b: drawn["b"].append(b))
+    wrap("add_linear_background", linear)
+    wrap("build_loss", lambda gas, **options: drawn["e_max"].append(options["e_max"]))
+    wrap("scatter_iterative", scatter)
+    counts = np.full(701, 10.0)
+    rng = np.random.default_rng(20261204)
+    for _ in range(400):
+        call(augment.augment_random, counts, STEP, rng)
+    assert len(drawn["shift"]) == len(drawn["fwhm"]) == len(drawn["snr"]) == 400
+    assert drawn["e_max"] == [150.0] * len(drawn["events"])
+    assert set(drawn["events"]) == {2, 3, 4, 5}
+    for name, low, high in (("shift", -5.0, 5.0), ("fwhm", 0.3, 3.0), ("snr", 2.0, 35.0),
+                            ("keep", 0.45, 1.0), ("inelastic_prob", 0.05, 0.35), ("norm_factor", 0.6, 1.0),
+                            ("b", 3.0, 25.0), ("slope", -0.005, 0.005), ("offset", 0.0, 0.02)):
+        values = np.asarray(drawn[name])
+        assert len(values) > 30 and ((low <= values) & (values <= high)).all(), name
+        slack = 6 * (high - low) / len(values)
+        assert low <= values.min() <= low + slack, name
+        assert high - slack <= values.max() <= high, name
+
+
+def test_augmentation_adds_the_tougaard_background_to_the_counts(monkeypatch):
+    """Tougaard 背景是加到谱上、不是减：只保留这一步（其余可选步骤的概率为 0、不漂移不展宽、不加噪）时，
+    结果等于（谱 + 背景）按最大值归一。半高宽取 0.05 eV：不足半个采样点，不展宽。"""
+    from autoxps.sim import augment
+
+    background = np.full(701, 3.0)
+    monkeypatch.setattr(augment, "tougaard_background", lambda out, step, b: background)
+    monkeypatch.setattr(augment, "add_poisson_noise", lambda out, snr, rng: out)
+    cfg = augment.AugmentConfig(window_prob=0.0, shift_eV=(-1e-9, 1e-9), fwhm_eV=(0.05, 0.05 + 1e-7),
+                                scatter_prob=0.0, tougaard_prob=1.0, linear_prob=0.0)
+    counts = np.linspace(1.0, 2.0, 701)
+    out = call(augment.augment_random, counts, STEP, np.random.default_rng(0), cfg)
+    total = counts + background
+    np.testing.assert_allclose(out, total / total.max(), rtol=1e-12, atol=0.0)

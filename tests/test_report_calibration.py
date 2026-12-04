@@ -120,8 +120,11 @@ def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_p
     out = tmp_path / "figure.png"
     try:
         call(xlsx._write_figure, out, region, result["refined"], energy_shift=shift)
-        fig = closed_figures[-1]
-        raw_line, model_line = fig.axes[0].lines
+        # 少画一条线时按断言报出，不是测试代码里取下标失败的 IndexError 或解包失败的 ValueError
+        require(len(closed_figures) == 1, f"写图后应恰好关闭一张图，实际 {len(closed_figures)} 张")
+        fig = call(getitem, closed_figures, 0)
+        lines = fig.axes[0].lines
+        raw_line, model_line = call(getitem, lines, 0), call(getitem, lines, 1)
         np.testing.assert_allclose(raw_line.get_xdata(), region.be + shift)
         np.testing.assert_allclose(model_line.get_xdata(), result["refined"].grid + shift)
         np.testing.assert_allclose(raw_line.get_ydata(), region.counts)
@@ -182,3 +185,69 @@ def test_diagnostics_sheet_column_widths(tmp_path):
               for column in _sheet(wb, "诊断").column_dimensions.values()}
     assert widths == {(1, 1): 24, (2, 5): 23, (6, 6): 110, (7, 7): 48,
                       (8, 8): 66, (9, 9): 14, (10, 10): 24}
+
+
+def test_diagnostics_sheet_freezes_the_header_row_and_the_region_column(tmp_path):
+    """诊断页冻结首行和首列（窗格在 B2）：滚动时区域名和表头保持可见。"""
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    out = call(export_report, tmp_path / "single.xlsx", region, result, result["refined"])
+    wb = openpyxl.load_workbook(out)
+    assert _sheet(wb, "诊断").freeze_panes == "B2"
+
+
+def test_integrated_report_numbers_repeated_long_names_within_31_characters(tmp_path):
+    """工作表名不超过 31 个字符：重名加序号时先截短原名再接序号，截短后的名字互不相同。"""
+    name = "Co2p-" + "x" * 26
+    regions_and_results = [_analysis(name=name) for _ in range(3)]
+    out = call(export_integrated_report, tmp_path / "long.xlsx", regions_and_results)
+    wb = openpyxl.load_workbook(out)
+    assert wb.sheetnames == ["总览", name, name[:29] + "~2", name[:29] + "~3", "诊断"]
+    assert max(len(sheet_name) for sheet_name in wb.sheetnames) == 31
+def _layout(sheet):
+    """读回一张工作表的版式：合并区域、冻结窗格、设了高度的行、各列范围（首列, 末列，从 1 数）的列宽整数部分。"""
+    return (
+        sorted(str(merged) for merged in sheet.merged_cells.ranges),
+        sheet.freeze_panes,
+        {row: int(dimensions.height) for row, dimensions in sheet.row_dimensions.items()
+         if dimensions.height},
+        {(column.min, column.max): int(column.width) for column in sheet.column_dimensions.values()},
+    )
+
+
+def test_integrated_report_overview_layout_keeps_the_header_visible_and_the_columns_readable(tmp_path):
+    """总览页版式：不确定度说明合并 A5:I5（行高 64），表头及其上方各行冻结（窗格在 A7），各列宽度按列读回。"""
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    out = call(export_integrated_report, tmp_path / "layout.xlsx", [(region, result)])
+    wb = openpyxl.load_workbook(out)
+    assert _layout(_sheet(wb, "总览")) == (
+        ["A5:I5"], "A7", {5: 64},
+        {(1, 1): 20, (2, 2): 22, (3, 7): 18, (8, 8): 48, (9, 9): 18, (10, 10): 24},
+    )
+    assert _layout(_sheet(wb, "Co2p")) == ([], None, {}, {(1, 1): 18, (2, 3): 12})
+
+
+def test_integrated_report_identify_sheet_freezes_its_header_and_widens_the_verdict(tmp_path):
+    """元素归属页版式：首行冻结（窗格在 A2）；区域、元素、实测 BE 三列 18，化学态 26，判定 60。"""
+    identify_rows = [("C1s", "C", "284.9", "金刚石碳(Carbon)", "0.3", "高可信")]
+    out = call(export_integrated_report, tmp_path / "identify.xlsx", [], identify_rows)
+    wb = openpyxl.load_workbook(out)
+    assert _sheet(wb, "元素归属").max_row == 2
+    assert _layout(_sheet(wb, "元素归属")) == (
+        [], "A2", {}, {(1, 3): 18, (4, 4): 26, (6, 6): 60},
+    )
+
+
+def test_single_report_summary_layout_keeps_the_long_notes_readable(tmp_path):
+    """Summary 页版式：不确定度说明合并第 19 行的 A:C（行高 90），其下的变换链在第 20 行（行高 120）；A、B、C 列宽 35、36、20。
+    行号按两个相的 CNN 结果和两个相的精修结果数出来。"""
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    out = call(export_report, tmp_path / "single.xlsx", region, result, result["refined"])
+    wb = openpyxl.load_workbook(out)
+    summary = _sheet(wb, "Summary")
+    assert summary.cell(20, 1).value == "变换链"
+    assert _layout(summary) == (
+        ["A19:C19"], None, {19: 90, 20: 120}, {(1, 1): 35, (2, 2): 36, (3, 3): 20},
+    )

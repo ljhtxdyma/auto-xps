@@ -11,8 +11,9 @@ import pytest
 
 from autoxps.core.context import orbital_name, sample_key
 from autoxps.core.importers import sniff_and_import
-from autoxps.core.importers.kratos_dset import read_dset
+from autoxps.core.importers.kratos_dset import _source, read_dset
 from autoxps.core.importers.kratos_dset_binary import Cursor, parse_dset
+from autoxps.core.importers.kratos_dset_schema import FIELDS
 from autoxps.core.session import read_workspace, save_workspace
 from contracts import call, raises
 
@@ -68,26 +69,38 @@ def test_real_fixture_provenance_and_all_asymmetric_points():
         np.testing.assert_array_equal(region.counts, expected["expected_counts"])
         np.testing.assert_allclose(region.be, expected["expected_be"], rtol=0, atol=2e-12)
         assert expected["source_counts"] != expected["expected_counts"]
-        assert region.meta["hv"] == 1486.69
+        assert call(getitem, region.meta, "hv") == 1486.69
         assert region.meta["counts_unit"] == "counts"
 
 
 def test_metadata_keeps_counts_tf_auxiliary_and_conservative_identity():
     regions = call(read_dset, SOURCE)
-    assert [r.meta["scans"] for r in regions] == [1, 1, 25]
-    assert all(r.meta["dwell_time"] == .1 for r in regions)
+    assert [call(getitem, r.meta, "scans") for r in regions] == [1, 1, 25]
+    assert all(call(getitem, r.meta, "dwell_time") == .1 for r in regions)
     assert len({call(sample_key, r) for r in regions}) == 3
     assert [call(orbital_name, r) for r in regions] == ["scratch", "Si2p", "C1s"]
     assert "N1s" in regions[0].meta["import_warning"]
-    assert regions[0].meta["kratos_auxiliary_objects"][0]["fields"]["3279"]["value"] == 900
-    for region in regions:
+    auxiliary = call(getitem, regions[0].meta, "kratos_auxiliary_objects")
+
+    def auxiliary_value(key):
+        return call(getitem, call(getitem, call(getitem, call(getitem, auxiliary, 0), "fields"), key), "value")
+
+    assert auxiliary_value("3279") == 900
+    assert auxiliary_value("3013") == list(range(7, 122))
+    definitions = [(1476.69, 0.1, 101), (1380.69, 0.025, 281), (1191.69, 0.025, 561)]
+    for region, definition in zip(regions, definitions, strict=True):
         meta = region.meta
         assert meta["source_path"] == str(SOURCE.resolve())
         assert "major2" in meta["reader"] and meta["identity_warning"]
         assert meta["source_axis"] == "kinetic"
-        assert meta["transmission_function"]["applied"] is False
-        assert len(meta["transmission_function"]["values"]) == 24
-        assert meta["kratos_object"]["fields"]["3112"]["value"] == -4.33
+        assert call(getitem, meta, "source_energy_unit") == "eV"
+        assert call(getitem, meta, "dwell_time_s") == .1
+        assert call(getitem, meta, "source_axis_definition") == dict(zip(("start", "step", "points"), definition))
+        transmission = call(getitem, meta, "transmission_function")
+        assert transmission["applied"] is False
+        assert len(call(getitem, transmission, "values")) == 24
+        work_function = call(getitem, call(getitem, call(getitem, meta, "kratos_object"), "fields"), "3112")
+        assert call(getitem, work_function, "value") == -4.33
 
 
 def test_roundtrip_preserves_exact_arrays_fields_and_identity(tmp_path):
@@ -126,7 +139,7 @@ def test_axis_labels_and_both_directions_preserve_pairs(tmp_path, label, step, e
 
 def test_explicit_mg_reference_is_used_without_al_fallback(tmp_path):
     region = call(getitem, call(read_dset, changed(tmp_path, [(location(3080)+4, ">i", 0)])), 0)
-    assert region.meta["hv"] == 1253.6
+    assert call(getitem, region.meta, "hv") == 1253.6
     np.testing.assert_allclose(region.be, np.asarray(ORACLE[0]["expected_be"]) + 1253.6 - 1486.69)
 
 
@@ -201,7 +214,7 @@ def test_overlapping_object_and_unexpected_tail(tmp_path):
 
 
 @pytest.mark.parametrize("identifier,value,message", [(3, 999999, "未知字段"),
-    (3, 4, "重复字段"), (3, 5615, "层级"), (12, 5587, "传输函数")])
+    (3, 4, "重复字段"), (3, 5615, "层级"), (12, 5616, "层级"), (12, 5587, "传输函数")])
 def test_unknown_duplicate_and_wrong_scope_fields(tmp_path, identifier, value, message):
     raises(ValueError, read_dset, changed(tmp_path, [(location(identifier), ">I", value)]), match=message)
 
@@ -266,3 +279,90 @@ def test_raw_decoder_preserves_known_field_scope():
     assert header["major"] == 2
     assert objects[1].fields[5615]["scope"] == "transmission"
     assert objects[1].fields[12]["scope"] == "root"
+
+
+def field_size(identifier, object_id=2):
+    """一个字段在文件里占的字节数：下一个字段的偏移减去它的偏移（必要字段都没有子字段）。"""
+    offsets = MANIFEST["objects"][object_id - 1]["field_offsets"].values()
+    start = location(identifier, object_id)
+    return min(offset for offset in offsets if offset > start) - start
+
+
+def test_empty_field_is_a_valid_zero_length_read():
+    assert call(call(Cursor, b"abcd", 0, 4).take, 0) == b""
+
+
+@pytest.mark.parametrize("identifier", [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 37, 99, 3011])
+def test_every_required_field_is_demanded_by_name(tmp_path, identifier):
+    """13 个必要字段各缺一个时都报“缺少必要字段”，信息里写明缺的是哪一个。"""
+    data = remove_bytes(SOURCE.read_bytes(), location(identifier), field_size(identifier))
+    raises(ValueError, read_dset, changed(tmp_path, raw=data), match=f"缺少必要字段: \\[{identifier}\\]")
+
+
+def test_two_point_spectrum_is_a_valid_spectrum(tmp_path):
+    """两点谱合法：强度点数不少于 2，且比声明的步数多 1。"""
+    data = bytearray(SOURCE.read_bytes())
+    struct.pack_into(">i", data, location(3011) + 4, 1)
+    struct.pack_into(">I", data, location(12) + 4, 2)
+    points = len(ORACLE[0]["source_counts"])
+    data = remove_bytes(data, location(12) + 8 + 2 * 4, (points - 2) * 4)
+    region = call(getitem, call(read_dset, changed(tmp_path, raw=data)), 0)
+    assert region.n_points == 2
+    np.testing.assert_array_equal(region.counts, np.asarray(ORACLE[0]["source_counts"])[:2][::-1])
+
+
+def test_unit_step_is_a_valid_step_and_a_zero_step_is_named(tmp_path):
+    """步长 1.0 eV 的结合能谱合法；步长为 0 报“步长、驻留时间或扫描次数无效”。"""
+    data = bytearray(SOURCE.read_bytes())
+    replace_text(data, 5, "Binding Energy")
+    region = call(getitem, call(read_dset, changed(tmp_path, [(location(4) + 4, ">d", 1.0)], raw=data)), 0)
+    np.testing.assert_allclose(np.diff(region.be), 1.0)
+    raises(ValueError, read_dset, changed(tmp_path, [(location(4) + 4, ">d", 0.0)]),
+           match="步长、驻留时间或扫描次数无效")
+
+
+def test_unsupported_axis_label_is_named_in_the_error(tmp_path):
+    data = bytearray(SOURCE.read_bytes())
+    replace_text(data, 5, "Energy")
+    raises(ValueError, read_dset, changed(tmp_path, raw=data), match="能量轴标签: 'Energy'")
+
+
+def test_transmission_function_with_two_points_or_unit_spacing_is_valid(tmp_path):
+    """两点的传输函数合法；能量间隔为 1 eV 的传输函数合法（轴只要求严格递增）。"""
+    data = bytearray(SOURCE.read_bytes())
+    for identifier in (5616, 5615):  # 先缩短靠后的块，靠前字段的偏移才不变
+        struct.pack_into(">I", data, location(identifier) + 4, 2)
+        data = remove_bytes(data, location(identifier) + 8 + 2 * 8, 22 * 8)
+    region = call(getitem, call(read_dset, changed(tmp_path, raw=data)), 0)
+    assert len(call(getitem, call(getitem, region.meta, "transmission_function"), "values")) == 2
+    data = bytearray(SOURCE.read_bytes())
+    for index in range(24):
+        struct.pack_into(">d", data, location(5615) + 8 + 8 * index, 200.0 + index)
+    region = call(getitem, call(read_dset, changed(tmp_path, raw=data)), 0)
+    energies = call(getitem, call(getitem, region.meta, "transmission_function"), "kinetic_energy_eV")
+    assert energies == [200.0 + index for index in range(24)]
+
+
+def test_decoded_field_offsets_and_types_match_the_independent_manifest():
+    """每个字段记下的偏移等于独立清单里的偏移（字段编号所在的位置），类型等于 schema 里的类型码；
+   文件头 24 字节之后到目录边界是注释区。"""
+    packed = call(parse_dset, SOURCE.read_bytes())
+    header, objects = call(getitem, packed, 0), call(getitem, packed, 1)
+    for record in MANIFEST["objects"]:
+        fields = call(getitem, objects, record["id"] - 1).fields
+        for identifier, offset in record["field_offsets"].items():
+            field = call(getitem, fields, int(identifier))
+            assert call(getitem, field, "offset") == offset
+            assert call(getitem, field, "type") == (0 if int(identifier) == 5587 else FIELDS[int(identifier)][0])
+    assert header["comment_bytes_hex"] == SOURCE.read_bytes()[24:1024].hex()
+
+
+@pytest.mark.parametrize("code,name,energy", [
+    (0, "Mg", 1253.6), (1, "Al", 1486.61), (2, "K.E.", None), (3, "Ag", 2984.2), (4, "He I", 21.21),
+    (5, "He II", 40.8), (6, "Zr", 2042.4), (7, "Ti", 4510.0), (8, "Al (Mono)", 1486.69),
+])
+def test_every_energy_reference_code_resolves_to_its_documented_source(code, name, energy):
+    """光源参考枚举的九个代码各自对应表里的光源与能量；“K.E.”（0）表示没有可用的光源能量。"""
+    assert call(_source, {3080: code}) == (name, energy)
+    assert call(_source, {}) == ("unspecified", None)
+    raises(ValueError, _source, {3080: 9}, match="枚举")

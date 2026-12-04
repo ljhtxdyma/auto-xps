@@ -9,7 +9,7 @@ import h5py
 import numpy as np
 import pytest
 
-from autoxps.core.context import orbital_name, sample_key, sample_label
+from autoxps.core.context import orbital_name, sample_key, sample_label, source_sample_key
 from autoxps.core.importers import sniff_and_import
 from autoxps.core.importers.phi import read_phi, read_spe
 from autoxps.core.importers.phi_binary import parse_traces
@@ -20,7 +20,7 @@ DATA = Path(__file__).parent / "data" / "phi_native"
 
 
 def native_file(tmp_path, *, frames=1, dtype="f4", profile=False, ascending=False,
-                regions=2, newline="\r\n", unit=b"c/s", area_count=1):
+                regions=2, newline="\r\n", unit=b"c/s", area_count=1, points=3):
     """A descriptor-addressed file with non-contiguous blocks and a decoy tail."""
     lines = ["SOFH", "Technique: XPS", f"FileType: {'DEPTHPRO' if profile else 'SPECTRUM'}",
              f"NoSpectralReg: {regions}", f"NoSpatialArea: {area_count}", "XraySource: Al 1486.6 mono"]
@@ -28,7 +28,8 @@ def native_file(tmp_path, *, frames=1, dtype="f4", profile=False, ascending=Fals
         lines.append(f"NoDPDataCyc: {frames}")
     for index in range(regions):
         start, stop = (280, 282) if ascending else (282, 280)
-        lines += [f"SpectralRegDef: {index+1} {index+1} {'C1s' if index == 0 else 'O1s'} 6 3 {1 if ascending else -1} {start} {stop}",
+        step = f"{(stop - start) / (points - 1):.10g}"
+        lines += [f"SpectralRegDef: {index+1} {index+1} {'C1s' if index == 0 else 'O1s'} 6 {points} {step} {start} {stop}",
                   f"SpectralRegDef2: {index+1} 2.0 10 0 4 180"]
     lines += [f"SpatialAreaDef: {index+1} 1 1 (0 0 0)" for index in range(area_count)]
     count = regions * area_count
@@ -36,11 +37,11 @@ def native_file(tmp_path, *, frames=1, dtype="f4", profile=False, ascending=Fals
     for index in range(count):
         binary.extend(b"PADDING!")
         offset = len(binary)
-        values = np.arange(frames * 3, dtype=float).reshape(frames, 3) + 100 * (index + 1)
+        values = np.arange(frames * points, dtype=float).reshape(frames, points) + 100 * (index + 1)
         payload = values.astype("<" + dtype).tobytes()
         binary.extend(payload)
         base = 16 + 96 * index
-        words = [index + 1, 1, index % area_count + 1, index // area_count + 1, 1, 3, frames] + [0] * 17
+        words = [index + 1, 1, index % area_count + 1, index // area_count + 1, 1, points, frames] + [0] * 17
         words[19:21] = [len(payload), offset]
         struct.pack_into("<24I", binary, base, *words)
         binary[base + 32:base + 36] = b"pnt\0"
@@ -86,29 +87,29 @@ def test_every_public_sample_matches_stored_upstream_raw_reference(filename, ref
     assert len(regions) == total
     with h5py.File(DATA / reference) as expected:
         for region in regions:
-            group = expected[region.name]
+            group = call(getitem, expected, region.name)
             raw = np.atleast_2d(group["instrument/electronanalyzer/detector/raw_data/raw"][...])
-            frame = region.meta["phi_frame_index"]
+            frame = call(getitem, region.meta, "phi_frame_index")
             np.testing.assert_array_equal(region.counts, raw[frame, ::-1])
             np.testing.assert_allclose(region.be, group["data/energy"][...][::-1], atol=3e-13)
-            assert region.meta["intensity_unit"] == "c/s"
-            assert region.meta["hv"] == 1486.6
+            assert call(getitem, region.meta, "intensity_unit") == "c/s"
+            assert call(getitem, region.meta, "hv") == 1486.6
 
 
 def test_profile_cycles_isolate_samples_and_retain_auxiliary_descriptors():
     regions = call(read_phi, DATA / "SnO2_10nm_1.pro")
     assert len({call(sample_key, region) for region in regions}) == 21
     for cycle in range(21):
-        current = [region for region in regions if region.meta["cycle_index"] == cycle]
+        current = [region for region in regions if call(getitem, region.meta, "cycle_index") == cycle]
         assert len(current) == 4
         assert len({call(sample_key, region) for region in current}) == 1
         label = call(sample_label, current[0])
         require(isinstance(label, str), "样本名称应是文本")
         assert "剖析循环" in label
     assert call(orbital_name, regions[21]) == "C1s"
-    extras = regions[0].meta["phi_auxiliary_traces"]
-    assert [(item["unit"], item["points"], item["stored_frames"]) for item in extras] == [
-        ("s", 21, 4), ("c/s * eV", 21, 4)]
+    extras = call(getitem, regions[0].meta, "phi_auxiliary_traces")
+    assert [(call(getitem, item, "unit"), call(getitem, item, "points"), call(getitem, item, "stored_frames"))
+            for item in extras] == [("s", 21, 4), ("c/s * eV", 21, 4)]
     assert all("phi_auxiliary_traces" not in region.meta for region in regions[1:])
     assert all("depth_nm" not in region.meta for region in regions)
 
@@ -122,10 +123,13 @@ def test_offsets_precision_frames_axis_and_no_second_scan_normalization(tmp_path
     for index, region in enumerate(regions):
         expected = np.arange(3) + 100 * (index // 3 + 1) + 3 * (index % 3)
         np.testing.assert_array_equal(region.counts, expected if ascending else expected[::-1])
-        assert region.meta["scan_count"] == 10
-        assert region.meta["phi_trace"]["dtype"] == dtype
-        assert region.meta["cycle_index"] == index % 3
-        assert region.meta["source_axis_definition"]["start"] == (280 if ascending else 282)
+        assert region.name == ("C1s" if index < 3 else "O1s")
+        assert call(getitem, region.meta, "scan_count") == 10
+        assert call(getitem, call(getitem, region.meta, "phi_trace"), "dtype") == dtype
+        assert call(getitem, region.meta, "cycle_index") == index % 3
+        assert call(getitem, region.meta, "group") == f"位置 1 · 剖析循环 {index % 3 + 1}"
+        assert call(getitem, call(getitem, region.meta, "source_axis_definition"), "start") == (280 if ascending else 282)
+        assert call(sample_key, region) == source_sample_key(path, "area:1", f"frame:{index % 3}")
     assert len({call(sample_key, region) for region in regions}) == 3
     raises(ValueError, read_spe, path, match="read_phi")
 
@@ -266,7 +270,10 @@ def test_multiarea_frames_keep_regions_together_and_areas_apart(tmp_path):
     assert call(sample_key, regions[1]) == call(sample_key, regions[3])
     assert call(sample_key, regions[0]) != call(sample_key, regions[1])
     np.testing.assert_array_equal(regions[1].counts, [105, 104, 103])
-    assert [r.meta["phi_area_id"] for r in regions] == [1, 2, 1, 2]
+    assert [call(getitem, r.meta, "phi_area_id") for r in regions] == [1, 2, 1, 2]
+    assert [call(getitem, r.meta, "group") for r in regions] == ["位置 1 · 帧 1", "位置 2 · 帧 2"] * 2
+    assert call(sample_key, regions[0]) == source_sample_key(path, "area:1", "frame:0")
+    assert call(sample_key, regions[1]) == source_sample_key(path, "area:2", "frame:0")
 
 
 def test_sar_dimension_cannot_invent_undeclared_positions(tmp_path):
@@ -299,3 +306,99 @@ def test_integer_auxiliary_dtype_is_not_a_spectrum(tmp_path):
 def test_single_region_multi_cycle_requires_list_api(tmp_path):
     path = native_file(tmp_path, regions=1, profile=True, frames=3)
     raises(ValueError, read_spe, path, match="3 条谱")
+
+
+TAIL_COUNTS = np.array([1., 2., 3.], dtype="<f4").tobytes()
+
+
+@pytest.mark.parametrize("payload", [
+    struct.pack("<4I", 1, 0, 0, 0) + TAIL_COUNTS,     # 全局头标记为 1
+    struct.pack("<4I", 2, 0, 0, 16) + TAIL_COUNTS,    # 头长度字段为 16
+    struct.pack("<4I", 2, 2, 192, 0) + TAIL_COUNTS,   # descriptor 表长度 = 96 × 2
+    struct.pack("<4I", 2, 1, 96, 0) + TAIL_COUNTS,    # descriptor 表长度 = 96 × 1
+    struct.pack("<4I", 1, 0, 0, 0),                   # 二进制部分恰好 16 字节
+])
+def test_native_table_header_without_native_text_never_falls_back_to_the_tail(tmp_path, payload):
+    """头里没有原生的位置/版本字段、但二进制部分以原生的全局表头开头：仍按原生文件校验，损坏就报错，
+    不退回“按尾部 float32 计数”的旧读取方式。"""
+    path = tmp_path / "damaged.spe"
+    path.write_bytes(b"SOFH\r\nSpectralRegDef: 1 1 C1s 3 3 -1 282 280\r\nEOFH\r\n" + payload)
+    raises(ValueError, read_spe, path, match="FileType")
+
+
+def test_single_api_counts_region_definitions_before_reading_any_data(tmp_path):
+    """旧单谱 API：两个谱区定义在读数据之前就报“多个谱区”；没有谱区定义时报缺少定义。"""
+    raises(ValueError, read_spe, native_file(tmp_path), match="多个谱区")
+    path = tmp_path / "nodefs.spe"
+    path.write_bytes(b"SOFH\r\nComment: no definitions\r\nEOFH\r\n" + TAIL_COUNTS)
+    raises(ValueError, read_spe, path, match="缺少 SpectralRegDef")
+
+
+@pytest.mark.parametrize("points,step", [(2, -2), (11, -0.2)])
+def test_two_point_and_fine_step_regions_are_valid_spectra(tmp_path, points, step):
+    """两点谱与步长 0.2 eV 的窄谱（步长 × 能量范围 = 0.4）都是合法谱：点数下限是 2，步长方向检查不设幅度下限。"""
+    regions = call(read_phi, native_file(tmp_path, points=points))
+    assert [region.name for region in regions] == ["C1s", "O1s"]
+    for index, region in enumerate(regions):
+        np.testing.assert_array_equal(region.counts, np.arange(points)[::-1] + 100 * (index + 1))  # 轴降序存储，升序读出
+        assert call(getitem, call(getitem, region.meta, "source_axis_definition"), "step") == pytest.approx(step)
+
+
+def test_declared_step_that_disagrees_with_the_endpoints_is_reported_not_corrected(tmp_path):
+    """头里的步长与端点、点数不一致（差不超过半个步长，仍被接受）时，轴仍按 start/stop/点数重建，
+    并记下警告与按步长推算的终点；一致的文件没有这条警告。"""
+    path = native_file(tmp_path)
+    assert all("axis_warning" not in region.meta for region in call(read_phi, path))
+    mutate(path, text=lambda value: value.replace("6 3 -1 282 280", "6 3 -1.3 282 280"))
+    for region in call(read_phi, path):
+        assert call(getitem, region.meta, "axis_warning") == "声明步长与端点不一致；沿用原导入契约按 start/stop/点数重建，未猜测校准"
+        assert call(getitem, region.meta, "step_implied_stop") == pytest.approx(279.4)
+        np.testing.assert_array_equal(region.be, [280.0, 281.0, 282.0])
+
+
+@pytest.mark.parametrize("step,accepted", [(-0.8, True), (-1.3, True), (-1.8, False)])
+def test_declared_step_may_differ_from_the_spacing_by_at_most_half_a_step(tmp_path, step, accepted):
+    """步长与“端点间距 ÷（点数 − 1）”之差正好等于半个步长（0.8）或小于它（1.3）时接受，超过它（1.8）时报
+    “点数、步长与能量端点不一致”。"""
+    path = mutate(native_file(tmp_path), text=lambda value: value.replace("6 3 -1 282 280", f"6 3 {step} 282 280"))
+    if accepted:
+        assert len(call(read_phi, path)) == 2
+    else:
+        raises(ValueError, read_phi, path, match="步长与能量端点不一致")
+
+
+def test_scan_count_definition_needs_only_identifier_and_count(tmp_path):
+    """SpectralRegDef2 只要求编号、取值和扫描次数三项，其余字段可以省略。"""
+    path = mutate(native_file(tmp_path), text=lambda value: value.replace("2.0 10 0 4 180", "2.0 10"))
+    assert [call(getitem, region.meta, "scan_count") for region in call(read_phi, path)] == [10, 10]
+
+
+def test_region_identifier_is_the_first_token_even_when_the_second_token_differs(tmp_path):
+    """谱区定义的编号取第一个词；第二个词与编号不同不影响，descriptor 按第一个词对应。"""
+    path = mutate(native_file(tmp_path), text=lambda value: value.replace(
+        "SpectralRegDef: 1 1 C1s", "SpectralRegDef: 1 7 C1s").replace("SpectralRegDef: 2 2 O1s", "SpectralRegDef: 2 9 O1s"))
+    assert [region.name for region in call(read_phi, path)] == ["C1s", "O1s"]
+
+
+def test_duplicate_identifiers_are_rejected_even_when_the_count_matches(tmp_path):
+    """编号重复但条数相符：区域定义与位置定义都按重复报错。"""
+    path = mutate(native_file(tmp_path), text=lambda value: value.replace("SpectralRegDef: 2 2 O1s", "SpectralRegDef: 1 2 O1s"))
+    raises(ValueError, read_phi, path, match="SpectralRegDef 数量不符或编号重复")
+    path = mutate(native_file(tmp_path), text=lambda value: value.replace("NoSpatialArea: 1", "NoSpatialArea: 2") +
+                  "\nSpatialAreaDef: 1 Again 1 (0 0 0)")
+    raises(ValueError, read_phi, path, match="编号重复")
+
+
+@pytest.mark.parametrize("line,hv", [("XraySource: Al 1486.6", 1486.6), ("XraySource: HeII 0.5", 0.5)])
+def test_photon_energy_needs_only_a_name_and_a_finite_positive_number(tmp_path, line, hv):
+    """XraySource 只要求名称与数值两项；数值只要求为有限正数（0.5 也接受）。"""
+    path = mutate(native_file(tmp_path, regions=1), text=lambda value: value.replace("XraySource: Al 1486.6 mono", line))
+    assert call(getitem, call(read_spe, path).meta, "hv") == hv
+
+
+def test_total_stored_values_are_limited_by_the_product_of_points_and_frames(tmp_path):
+    """单个 trace 的总点数（点数 × 帧数）超过 5000 万时在读数据之前就报错，而不是按点数与帧数之比判断。"""
+    path = mutate(native_file(tmp_path), word=(16 + 20, 30_000_000))
+    mutate(path, word=(16 + 24, 2))
+    mutate(path, word=(16 + 76, 240_000_000))
+    raises(ValueError, read_phi, path, match="点数或存储帧数异常")

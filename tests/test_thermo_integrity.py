@@ -12,7 +12,7 @@ import pytest
 
 from autoxps.core.importers.avantage import read_avantage
 from autoxps.core.importers import vgd
-from autoxps.core.importers.vgd_properties import _source_property, source_metadata
+from autoxps.core.importers.vgd_properties import _source_property, positive_energy, source_metadata
 from contracts import call, raises
 
 DATA = Path(__file__).parent / "data"
@@ -53,6 +53,7 @@ def test_excel_preserves_pairs_precision_and_declared_units(tmp_path, be, unit, 
     np.testing.assert_array_equal(region.counts, np.asarray(VALUES)[order])
     assert region.name == "C1s"
     assert region.meta["counts_unit"] == expected and region.meta["energy_unit"] == "eV"
+    assert region.meta["original_axis"] == "Binding Energy (E)"
     assert "hv" not in region.meta
     assert region.meta["import_warnings"]
 
@@ -245,8 +246,8 @@ def test_vgd_negative_step_keeps_counts_paired(tmp_path):
     np.testing.assert_array_equal(call(vgd.read_vgd_file, path).counts, raw)
 
 
-@pytest.mark.parametrize("offset,kind,value", [(26,"<i",450), (26,"<i",0), (30,"<d",np.nan),
-                                               (38,"<d",0.), (38,"<d",np.inf)])
+@pytest.mark.parametrize("offset,kind,value", [(26,"<i",450), (26,"<i",0), (30,"<d",np.nan), (30,"<d",0.),
+                                               (30,"<d",-5.), (38,"<d",0.), (38,"<d",np.inf)])
 def test_vgd_invalid_axis_values_are_rejected(tmp_path, offset, kind, value):
     path = _modified_vgd(tmp_path, "VGSpaceAxes", lambda data: struct.pack_into(kind, data, offset, value))
     raises(ValueError, vgd.read_vgd_file, path, match="点数|数值异常")
@@ -282,6 +283,7 @@ def test_truncated_property_header_is_rejected(payload):
 @pytest.mark.parametrize("size", [0, 8, 15, 17])
 def test_incomplete_vgd_strength_stream_is_rejected(size):
     raises(ValueError, vgd._decode_counts, b"\x00" * size, match="数据点不足|长度")
+    np.testing.assert_array_equal(call(vgd._decode_counts, struct.pack("<dd", 1.5, 2.5)), [1.5, 2.5])  # 两个点是最短的谱
 
 
 @pytest.mark.parametrize("size", [0, 23, 32, 40])
@@ -344,3 +346,159 @@ def test_vgd_explicit_source_does_not_mask_a_corrupt_present_property_directory(
 
 def test_excel_additional_axis_in_metadata_area_is_still_an_axis_declaration(tmp_path):
     raises(ValueError, read_avantage, _workbook(tmp_path, {"H7": "Axis", "I7": "Etch Time"}), match="额外轴声明")
+
+
+FORMAT_ID = bytes.fromhex("f037eb595f28d1118ac5006097d69b02")
+SOURCE_VALUE = struct.pack("<If", 4, 1253.6)  # 光源字段：类型 4，随后是 float32 取值
+
+
+def _property_stream(entries, *, tail=b"", count=None):
+    """最小的光源属性流：48 字节头（字节序标记、集合数、格式标识、目录偏移 48），
+    随后是目录（长度、条数、各条的键与相对目录起点的偏移）和取值。"""
+    header = b"\xfe\xff\x00\x00" + bytes(20) + struct.pack("<I", 1) + FORMAT_ID + struct.pack("<I", 48)
+    table = struct.pack("<II", 0, 0) + b"".join(struct.pack("<II", key, offset) for key, offset in entries)
+    section = bytearray(table + tail)
+    struct.pack_into("<II", section, 0, len(section), count if count is not None else len(entries))
+    return header + bytes(section)
+
+
+def test_typed_source_property_directory_boundaries():
+    """目录之后的第一个取值紧接目录（偏移等于目录长度）；最后一个取值可以只占 4 字节；
+    空目录等于没有光源字段；偏移落进目录内、越出目录，或条数超过目录长度，都按目录错误报出。"""
+    only = _property_stream([(105, 16)], tail=SOURCE_VALUE)
+    assert call(_source_property, only) == float(np.float32(1253.6))
+    last = _property_stream([(105, 24), (200, 32)], tail=SOURCE_VALUE + struct.pack("<I", 7))
+    assert call(_source_property, last) == float(np.float32(1253.6))
+    assert len(_property_stream([])) == 56
+    assert call(_source_property, _property_stream([])) is None
+    raises(ValueError, _source_property, _property_stream([(105, 8)], tail=SOURCE_VALUE), match="越界")
+    raises(ValueError, _source_property, _property_stream([(105, 12)], tail=SOURCE_VALUE), match="越界")
+    raises(ValueError, _source_property, _property_stream([(105, 25)], tail=SOURCE_VALUE + bytes(1)), match="越界")
+    raises(ValueError, _source_property, _property_stream([(105, 16)], tail=SOURCE_VALUE, count=3), match="目录长度无效")
+    assert call(positive_energy, 0.5) == 0.5 and call(positive_energy, 1) == 1.0
+
+
+def test_vgd_property_directory_offset_needs_room_for_its_length_words(tmp_path):
+    """目录偏移之后至少要有 8 字节放“长度、条数”：只剩 4 字节时报“目录偏移无效”，不是 struct.error。"""
+    path = _modified_vgd(tmp_path, PROPERTY, lambda data: struct.pack_into("<I", data, 44, len(data) - 4))
+    raises(ValueError, vgd.read_vgd_file, path, match="目录偏移")
+
+
+def test_vgd_small_positive_start_ke_is_accepted(tmp_path):
+    """起始动能只要求为正：0.5 eV 也接受，结合能整体平移，计数不变。"""
+    with olefile.OleFileIO(str(VGD)) as ole:
+        start = struct.unpack_from("<d", ole.openstream("VGSpaceAxes").read(), 30)[0]
+    path = _modified_vgd(tmp_path, "VGSpaceAxes", lambda data: struct.pack_into("<d", data, 30, 0.5))
+    region = call(vgd.read_vgd_file, path)
+    np.testing.assert_allclose(region.be, call(vgd.read_vgd_file, VGD).be + start - 0.5)
+    np.testing.assert_array_equal(region.counts, call(vgd.read_vgd_file, VGD).counts)
+
+
+def test_legacy_source_scan_uses_half_open_al_and_mg_windows():
+    """扫描窗口 (1480, 1490) 与 (1250, 1260) 两端不含：落在窗口内的值采用，恰好落在窗口外的不采用，回退 Al Kα。"""
+    class Streams:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def listdir(self):
+            return [["small"]]
+
+        def get_size(self, name):
+            return len(self.payload)
+
+        def openstream(self, name):
+            from io import BytesIO
+            return BytesIO(self.payload)
+
+    for value in (1480.5, 1489.5, 1250.5):
+        assert call(vgd._scan_source_energy, Streams(struct.pack("<f", value))) == float(np.float32(value))
+    for value in (1490.5, 1260.5):
+        assert call(vgd._scan_source_energy, Streams(struct.pack("<f", value))) == 1486.6
+
+
+def test_legacy_source_scan_reads_streams_of_at_most_20000_bytes():
+    """不超过 20000 字节的属性流参与扫描，更大的不读；先遇到的 Al 窗口值优先于 Mg 窗口值。"""
+    class Streams:
+        def __init__(self, payloads):
+            self.payloads = payloads
+
+        def listdir(self):
+            return [[name] for name in self.payloads]
+
+        def get_size(self, name):
+            return len(self.payloads[name])
+
+        def openstream(self, name):
+            from io import BytesIO
+            return BytesIO(self.payloads[name])
+
+    magnesium = bytes(19996) + struct.pack("<f", 1253.6)
+    too_large = bytes(19992) + struct.pack("<f", 1488.0) + bytes(5)  # 诱饵按 4 字节对齐，读得到
+    assert len(magnesium) == 20000 and len(too_large) == 20001
+    assert call(vgd._scan_source_energy, Streams({"a": too_large, "b": magnesium})) == float(np.float32(1253.6))
+
+
+def test_excel_headerless_sheet_with_exactly_two_numeric_pairs_is_rejected(tmp_path):
+    """没有 Axis 表头、却正好有两行“能量, 强度”数值的工作表不能当作空表跳过。"""
+    raises(ValueError, read_avantage, _workbook(tmp_path, {"A7": "Something else", "A19": None, "C19": None}), match="表头")
+
+
+def test_excel_numbers_in_the_intensity_column_alone_are_not_numeric_pairs(tmp_path):
+    """没有 Axis 表头、数值只在强度列的工作表是说明表：跳过它，照常读出其余的谱。"""
+    path = _workbook(tmp_path)
+    wb = openpyxl.load_workbook(path)
+    notes = wb.create_sheet("Notes Scan")
+    for row, (label, value) in enumerate([("Dwell", 100), ("Pass energy", 20), ("Scans", 5)], 17):
+        notes.cell(row, 1, label)
+        notes.cell(row, 3, value)
+    wb.save(path)
+    wb.close()
+    assert [region.name for region in call(read_avantage, path)] == ["C1s"]
+
+
+def test_excel_one_point_is_not_a_spectrum_and_two_points_are(tmp_path):
+    """声明 1 个点（数据也只有一行）或 −1 个点都报“至少需要两个点”；两个点是一条合法的谱。"""
+    single = {"D7": 1, "A18": None, "C18": None, "A19": None, "C19": None}
+    raises(ValueError, read_avantage, _workbook(tmp_path, single), match="至少需要两个点")
+    raises(ValueError, read_avantage, _workbook(tmp_path, {"D7": -1}), match="至少需要两个点")
+    region = call(getitem, call(read_avantage, _workbook(tmp_path, {"D7": 2, "A19": None, "C19": None})), 0)
+    np.testing.assert_array_equal(region.counts, np.asarray(VALUES[:2])[np.argsort((283.125, 282.125))])
+
+
+def test_excel_axis_declaration_in_the_fifth_column_alone_is_rejected(tmp_path):
+    """Axis 表头行 E–G 三列里任何一列有内容都是额外的轴声明。"""
+    raises(ValueError, read_avantage, _workbook(tmp_path, {"E7": "Etch Time"}), match="额外轴声明")
+
+
+@pytest.mark.parametrize("address", ["B15", "D16"])
+def test_excel_header_cells_beside_the_declared_columns_are_rejected(tmp_path, address):
+    """能量轴声明行的 B 列、单位行的 D 列都必须为空。"""
+    raises(ValueError, read_avantage, _workbook(tmp_path, {address: "extra"}), match="表头含额外")
+
+
+def test_excel_fully_occupied_row_after_the_declared_block_is_not_dropped(tmp_path):
+    """声明点数之外、四个单元都有内容的行同样算“数据块之后还有数据”。"""
+    edits = {"D7": 2, "A19": "Total", "B19": 1, "C19": 2, "D19": 3}
+    raises(ValueError, read_avantage, _workbook(tmp_path, edits), match="数据块之后")
+
+
+def test_excel_declared_points_without_any_data_row_report_truncation(tmp_path):
+    """声明了点数、单位行之后却一行数据都没有：报“数据被截断”，而不是缺少单位行。"""
+    path = _workbook(tmp_path)
+    wb = openpyxl.load_workbook(path)
+    wb.active.delete_rows(17, 3)
+    wb.save(path)
+    wb.close()
+    raises(ValueError, read_avantage, path, match="截断")
+
+
+def test_excel_energy_label_may_directly_follow_the_axis_header(tmp_path):
+    """能量轴声明紧接在 Axis 表头下一行时同样能找到；表头上一行里形似声明的文字不算数。"""
+    path = _workbook(tmp_path)
+    wb = openpyxl.load_workbook(path)
+    ws = wb.active
+    ws.move_range("A15:C19", rows=-7)
+    ws["A6"] = "Binding Energy (E)"
+    wb.save(path)
+    wb.close()
+    assert call(getitem, call(read_avantage, path), 0).n_points == 3

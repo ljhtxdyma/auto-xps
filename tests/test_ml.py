@@ -125,6 +125,19 @@ def test_mc_predict_reports_uncertainty(tiny_h5):
     assert std.max() > 0  # dropout 打开时应有不确度
 
 
+def test_mc_predict_defaults_to_twenty_samples():
+    model = torch.nn.Linear(4, 3)
+    passes = []
+    hook = model.register_forward_hook(lambda module, args, output: passes.append(output.shape[0]))
+    try:
+        mean, std = call(mc_predict, model, torch.ones(2, 4))
+    finally:
+        hook.remove()
+    assert len(passes) == 20 and set(passes) == {2}
+    assert mean.shape == (2, 3) and np.allclose(std, 0.0, atol=1e-6)  # 无 dropout：每次前向相同
+    assert model.training is False  # 推理后恢复 eval
+
+
 def test_predict_rejects_non_overlapping_region():
     """重叠守卫：区域能量轴与模型网格零重叠时报明确区间（防全零静默）。"""
     from autoxps.core.model import XPSRegion

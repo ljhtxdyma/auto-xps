@@ -45,12 +45,12 @@ def test_two_rows_use_their_own_carbon_auger_and_explicit_cross_check(tmp_path, 
     assert [r.name for r in regions] == list(json.loads(path.read_text())['Core levels'])
     report_by_name = {r.region: r for r in reports}
     for name, shift in [("", -1.), (second_suffix, -2.)]:
-        copper = report_by_name["Cu2p" + name]
+        copper = call(getitem, report_by_name, "Cu2p" + name)
         assert copper.shift_applied == pytest.approx(shift)
         assert copper.be_measured == pytest.approx(932.6)
         oxide = call(next, (a for a in copper.assignments if a.state == "Cu2O"))
         assert oxide.alpha_measured == pytest.approx(1849.2)
-        lithium = report_by_name["Li1s" + name]
+        lithium = call(getitem, report_by_name, "Li1s" + name)
         li_oxide = call(next, (a for a in lithium.assignments if a.state == "Li_2O"))
         assert li_oxide.veto is bool(name)
         assert [status for _, status in li_oxide.cross] == ["缺失" if name else "通过"]
