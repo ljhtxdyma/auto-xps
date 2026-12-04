@@ -179,7 +179,7 @@ def _write_overview_sheet(wb, region_results, energy_shifts=None) -> None:
     ws.freeze_panes(6, 0)
 
 
-def _write_overview_region(ws, row: int, region, result, energy_shift=0.0) -> int:
+def _write_overview_region(ws, row: int, region, result, energy_shift: float) -> int:
     """总览页写一个区域的各相行，返回下一可用行。"""
     refined = result.get("refined")
     fractions, r2, shift = {}, "", ""
@@ -219,7 +219,7 @@ def _write_identify_sheet(wb, identify_rows) -> None:
 
 
 def _write_data_sheet(
-    wb, region: XPSRegion, refined, sheet_name: str | None = None, energy_shift: float = 0.0,
+    wb, region: XPSRegion, refined, energy_shift: float, sheet_name: str | None = None,
 ) -> None:
     ws = wb.add_worksheet((sheet_name or region.name)[:31])
     headers = ["Binding Energy (eV)", "Counts"]
@@ -242,7 +242,7 @@ def _write_data_sheet(
 
 
 def _write_summary_sheet(
-    wb, region: XPSRegion, cnn, refined, png_path: Path, energy_shift: float = 0.0,
+    wb, region: XPSRegion, cnn, refined, png_path: Path, energy_shift: float,
 ) -> None:
     ws = wb.add_worksheet("Summary")
     bold = wb.add_format({"bold": True})
@@ -286,7 +286,7 @@ def _write_summary_sheet(
 
 
 def _write_summary_context(
-    wb, ws, row: int, region, energy_shift: float = 0.0, processing=None,
+    wb, ws, row: int, region, energy_shift: float, processing=None,
 ) -> int:
     """保留结果表原有行位置，随后追加数据来源、源文件指纹、解释说明与变换链。"""
     ws.write(row, 0, "数据源")
@@ -311,7 +311,7 @@ def _write_summary_context(
 
 
 def _write_figure(
-    png_path: Path, region: XPSRegion, refined, energy_shift: float = 0.0,
+    png_path: Path, region: XPSRegion, refined, energy_shift: float,
 ) -> Path:
     fig, ax = plt.subplots(figsize=(6, 4), dpi=150)
     ax.plot(region.be + energy_shift, region.counts, "k-", lw=1, label="Raw")
