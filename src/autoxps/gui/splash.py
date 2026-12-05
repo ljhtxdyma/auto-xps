@@ -54,5 +54,6 @@ class AutoXPSSplash(QSplashScreen):
 
 
 def _uses_artwork() -> bool:
-    """是否加载到了照片底图（决定进度字色）。"""
-    return _SPLASH_PNG.exists()
+    """是否加载到了照片底图（决定进度字色）：与 build_splash_pixmap 的判断一致——文件在但读不出
+    （损坏的资产）时用的是纯色兜底，进度字也按兜底取色。"""
+    return _SPLASH_PNG.exists() and not QPixmap(str(_SPLASH_PNG)).isNull()

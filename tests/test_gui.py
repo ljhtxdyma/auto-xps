@@ -684,6 +684,40 @@ def test_splash_asset_pixels_and_fallback(qapp, tmp_path, monkeypatch):
     assert (fallback.width(), fallback.height()) == (640, 400)
 
 
+def test_splash_message_colour_follows_the_pixmap_that_was_actually_built(qapp, tmp_path, monkeypatch):
+    """进度字色与实际用上的底图一致：照片底图用深藏青；文件缺失或损坏（纯色兜底）用白。
+    底图用临时生成的 PNG，不依赖本机的品牌资产（公开源码里没有这个文件）。"""
+    from PySide6.QtGui import QColor, QImage
+
+    from autoxps.gui import splash as splash_mod
+    from autoxps.gui.splash import _MSG_ON_ART, _MSG_ON_FILL, AutoXPSSplash, build_splash_pixmap
+
+    def colour():
+        splash = call(AutoXPSSplash)
+        try:
+            return splash._msg_color
+        finally:
+            splash.close()
+
+    art = tmp_path / "art.png"
+    picture = QImage(32, 24, QImage.Format_ARGB32)
+    picture.fill(QColor("#336699"))
+    assert picture.save(str(art)), "应能在临时目录写出一张可读的 PNG 底图"
+    monkeypatch.setattr(splash_mod, "_SPLASH_PNG", art)
+    assert call(build_splash_pixmap).width() == 32  # 用的是底图
+    assert call(splash_mod._uses_artwork) is True
+    assert colour() == _MSG_ON_ART
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"\x89PNG\r\n\x1a\n" + b"not a png")
+    monkeypatch.setattr(splash_mod, "_SPLASH_PNG", broken)
+    assert call(build_splash_pixmap).width() == 640  # 纯色兜底
+    assert call(splash_mod._uses_artwork) is False
+    assert colour() == _MSG_ON_FILL
+    monkeypatch.setattr(splash_mod, "_SPLASH_PNG", tmp_path / "missing.png")
+    assert call(splash_mod._uses_artwork) is False
+    assert colour() == _MSG_ON_FILL
+
+
 def test_main_window_layout_constants(qapp, tmp_path):
     """布局关键常量：日志高度/边距/拉伸、表格列模式、页面边距。"""
     from PySide6.QtWidgets import QHeaderView
