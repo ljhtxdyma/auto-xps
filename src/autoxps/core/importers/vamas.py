@@ -22,7 +22,8 @@ def read_vamas(path: str | Path) -> list[XPSRegion]:
     try:
         spectra = parser.parse_file(str(path))
     except (ValueError, IndexError, KeyError, TypeError, ArithmeticError) as exc:
-        raise ValueError(f"{path.name} 无法解析为 VAMAS 文件（格式不符）") from exc
+        # 带上解析器给出的原因（例如“只支持 REGULAR 扫描”）：用户由此知道文件差在哪里。
+        raise ValueError(f"{path.name} 无法解析为 VAMAS 文件（格式不符：{exc}）") from exc
     if not spectra:
         raise ValueError(f"{path.name} 不含有效 VAMAS 数据块")
     regions: list[XPSRegion] = []

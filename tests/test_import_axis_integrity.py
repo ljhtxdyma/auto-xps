@@ -199,8 +199,16 @@ def test_vamas_truncated_secondary_or_primary_values_are_rejected(tmp_path, colu
     raises(ValueError, read_vamas, path, match="VAMAS")
 
 
-@pytest.mark.parametrize("kind", ["magic", "irregular", "unsupported-mode", "extra-data", "after-terminator", "nondivisible"])
-def test_vamas_unsupported_or_inconsistent_structure_is_rejected(tmp_path, kind):
+@pytest.mark.parametrize("kind, reason", [
+    ("magic", "Invalid VAMAS format identifier"),
+    ("irregular", "Only REGULAR VAMAS axes are supported"),
+    ("unsupported-mode", "Only NORM and MAP VAMAS modes are supported"),
+    ("extra-data", "Undeclared data after the final VAMAS block"),
+    ("after-terminator", "Undeclared data after the final VAMAS block"),
+    ("nondivisible", "VAMAS ordinate count must be divisible by the variable count"),
+])
+def test_vamas_unsupported_or_inconsistent_structure_is_rejected_with_its_reason(tmp_path, kind, reason):
+    """拒绝的文件报出解析器给出的原因（用户由此知道差在哪里），不只是“格式不符”。"""
     path = _vamas_file(tmp_path, columns=2)
     lines = path.read_text(encoding="utf-8").splitlines()
     changes = {"magic": (0, "NOT VAMAS"), "irregular": (7, "IRREGULAR"),
@@ -212,7 +220,8 @@ def test_vamas_unsupported_or_inconsistent_structure_is_rejected(tmp_path, kind)
         lines.extend(["end of experiment"] if kind == "after-terminator" else [])
         lines.extend(["UNDECLARED SECOND SPECTRUM", "530", "123"])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    raises(ValueError, read_vamas, path, match="VAMAS")
+    error = raises(ValueError, read_vamas, path)
+    assert f"{path.name} 无法解析为 VAMAS 文件（格式不符：{reason}）" == str(error)
 
 
 @pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
