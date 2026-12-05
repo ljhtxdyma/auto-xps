@@ -343,7 +343,7 @@ class MainWindow(QMainWindow):
         self._view_flags["residual"] = False
         self._vbar.addSeparator()
         overlay_a = QAction(_icon("comp"), "叠加对比", self)
-        overlay_a.setToolTip("叠加对比：多区域归一化同图（再点区域页恢复）")
+        overlay_a.setToolTip("叠加对比：多区域归一化同图（再点左侧任一区域恢复）")
         overlay_a.triggered.connect(self._on_overlay_clicked)
         self._vbar.addAction(overlay_a)
         shift_a = QAction(_icon("shift"), "荷电校准", self)
@@ -775,7 +775,7 @@ class MainWindow(QMainWindow):
         self.canvas.show_overlay(picked, normalize=True)
         self.canvas.hide_summary()
         self._render_current()
-        self._log_line(f"[叠加] {len(picked)} 个区域（归一化，点任一区域页恢复）")
+        self._log_line(f"[叠加] {len(picked)} 个区域（归一化，点左侧任一区域恢复）")
 
     def _pick_regions(self):
         """弹出多选对话框 → 区域列表（取消返回 None）。"""
