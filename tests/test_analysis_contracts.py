@@ -94,3 +94,14 @@ def test_missing_model_and_wrong_phase_library_fail_explicitly(tmp_path, monkeyp
     (tmp_path / "best.json").write_text(json.dumps({"phases":["unknown"]}), encoding="utf-8")
     monkeypatch.setattr(torch, "load", lambda *a, **k: {})
     raises(ValueError, PhasePredictor.load, tmp_path, call(data_path, "references"), match="相集")
+
+
+@pytest.mark.parametrize("name", ["NOTICE", "NOTICE.txt", "notice.txt", "Notice.TXT"])
+def test_reference_library_skips_notice_files_whatever_their_case(tmp_path, name):
+    """参考谱目录里的 NOTICE 说明文件不论大小写、带不带扩展名都不当作参考谱。此前只有大写开头的
+    NOTICE 被跳过，小写的 notice.txt 会被当成谱去解析，整个参考库因此加载失败。"""
+    (tmp_path / "A oxide.txt").write_text("A oxide\n780 10\n781 20\n782 10\n", encoding="utf-8")
+    (tmp_path / name).write_text("Source: reference spectrum notice\nLicense: Apache-2.0\n", encoding="utf-8")
+    library = call(ReferenceLibrary.load, tmp_path)
+    assert library.phase_names == ["A oxide"]
+    np.testing.assert_allclose(call(library.get, "A oxide").counts, [10.0, 20.0, 10.0])
