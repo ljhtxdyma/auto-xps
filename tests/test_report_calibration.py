@@ -1,10 +1,12 @@
 """报告的能量校准、模型幅值、来源与不确定度语义回归。"""
+import datetime as _dt
 from types import SimpleNamespace
 from operator import getitem
 
 import numpy as np
 import openpyxl
 import pytest
+from PIL import Image
 
 from autoxps.core.model import XPSRegion
 from autoxps.report.xlsx import export_integrated_report, export_report
@@ -15,6 +17,13 @@ def _sheet(book, name):
     """按名称取工作表；工作表不存在时报断言，而不是测试代码里的 KeyError。"""
     require(name in book.sheetnames, f"工作簿应有工作表“{name}”，实际：{book.sheetnames}")
     return book[name]
+
+
+def _numbers(sheet):
+    """数据表从第 2 行起的数值；出现空单元格（数据写错了行或列）按断言报出，而不是 asarray 的 TypeError。"""
+    rows = list(sheet.values)[1:]
+    require(all(value is not None for row in rows for value in row), "数据表里不应有空单元格")
+    return np.asarray(rows, dtype=float)
 
 
 def _analysis(name="Co2p", source="sample.csv"):
@@ -51,15 +60,19 @@ def test_single_report_calibrates_axis_without_shifting_or_rescaling_model(tmp_p
         tmp_path / "single.xlsx", region, result, result["refined"], energy_shift=shift,
     )
     wb = openpyxl.load_workbook(out)
-    data = np.asarray(list(_sheet(wb, region.name).values)[1:], dtype=float)
+    data = _numbers(_sheet(wb, region.name))
     np.testing.assert_allclose(data[:, 0], region.be + shift)
     np.testing.assert_allclose(data[:, 1], region.counts)
     np.testing.assert_allclose(data[:, 2], region.counts)
     summary = list(_sheet(wb, "Summary").values)
     metadata = {row[0]: row[1] for row in summary if row[0]}
-    for label in ("数据源", "能量校准 (eV)", "BE 范围 (eV)"):
+    for label in ("数据源", "能量校准 (eV)", "BE 范围 (eV)", "生成时间", "区域", "数据点数"):
         # 不确定度说明的合并范围若向上延伸，这几行会被合并单元格吞掉：按断言报出，不是测试代码里的 KeyError
         require(label in metadata, f"汇总页应有“{label}”一行")
+    assert metadata["区域"] == region.name and metadata["数据点数"] == 3
+    stamp = metadata["生成时间"]  # B2：写成别的时间格式、写到别的单元格都报断言
+    require(isinstance(stamp, str), "汇总页 B2 应是生成时间")
+    assert call(_dt.datetime.strptime, stamp, "%Y-%m-%d %H:%M:%S") <= _dt.datetime.now() + _dt.timedelta(seconds=1)
     assert metadata["数据源"] == region.meta["source_path"]
     assert metadata["能量校准 (eV)"] == shift
     assert metadata["BE 范围 (eV)"] == f"{780 + shift:.2f} – {782 + shift:.2f}"
@@ -99,13 +112,13 @@ def test_integrated_report_separates_methods_and_tracks_each_sources_calibration
                                (9, second.meta["source_path"], -0.8)]:
         assert rows[row][7:9] == (source, shift)
     for sheet_name, region in [("Co2p", first), ("Co2p~2", second)]:
-        data = np.asarray(list(_sheet(wb, sheet_name).values)[1:], dtype=float)
+        data = _numbers(_sheet(wb, sheet_name))
         np.testing.assert_allclose(data[:, 0], region.be + shifts[id(region)])
         np.testing.assert_allclose(data[:, 1], region.counts)
-    np.testing.assert_allclose(
-        np.asarray(list(_sheet(wb, "Co2p").values)[1:], dtype=float)[:, 2], first.counts,
-    )
-    assert "不是精修置信区间" in overview.cell(5, 1).value
+    np.testing.assert_allclose(_numbers(_sheet(wb, "Co2p"))[:, 2], first.counts)
+    note = overview.cell(5, 1).value
+    require(isinstance(note, str), "总览页 A5 应是不确定度说明")
+    assert "不是精修置信区间" in note
 
 
 @pytest.mark.parametrize("shift", [-0.7, 1.1])
@@ -131,6 +144,8 @@ def test_report_figure_shifts_both_energy_axes_and_preserves_fitted_counts(tmp_p
         np.testing.assert_allclose(model_line.get_ydata(), [20.0, 60.0])
         assert fig.axes[0].xaxis_inverted()
         assert out.is_file()
+        with Image.open(out) as image:  # 6 × 4 英寸、150 dpi
+            assert image.size == (900, 600)
     finally:
         for fig in closed_figures:
             original_close(fig)
@@ -166,6 +181,13 @@ def test_integrated_report_case_insensitive_names_and_default_shifts(tmp_path):
     for sheet_name in expected_data_sheets:
         ws = _sheet(wb, sheet_name)
         assert ws.cell(2, 1).value == 780.0
+    # 没有单独给出位移的谱按 0 eV 写入总览的“能量校准”列，数据源写在它左边一列
+    overview = _sheet(wb, "总览")
+    assert [overview.cell(row, 9).value for row in range(7, 7 + 2 * len(names))] == [0.0] * (2 * len(names))
+    assert [overview.cell(row, 8).value for row in (7, 9, 11, 13, 15)] == [
+        region.meta["source"] for region, _ in regions_and_results]
+
+
 def test_integrated_report_numbers_repeated_names_in_order(tmp_path):
     """同名区域依次加 ~2、~3……序号递增。"""
     regions_and_results = [_analysis(name="Co2p") for _ in range(3)]
@@ -251,3 +273,63 @@ def test_single_report_summary_layout_keeps_the_long_notes_readable(tmp_path):
     assert _layout(summary) == (
         ["A19:C19"], None, {19: 90, 20: 120}, {(1, 1): 35, (2, 2): 36, (3, 3): 20},
     )
+
+
+def test_single_report_without_a_shift_keeps_the_measured_axis(tmp_path):
+    """不传 energy_shift 的单区域报告：数据页写原始结合能，汇总页的能量校准是 0。"""
+    packed = call(_analysis)
+    region, _ = call(getitem, packed, 0), call(getitem, packed, 1)
+    out = call(export_report, tmp_path / "unshifted.xlsx", region, None, None)
+    wb = openpyxl.load_workbook(out)
+    data = _numbers(_sheet(wb, region.name))
+    np.testing.assert_array_equal(data[:, 0], region.be)
+    np.testing.assert_array_equal(data[:, 1], region.counts)
+    summary = {row[0]: row[1] for row in _sheet(wb, "Summary").values if row[0]}
+    require("能量校准 (eV)" in summary, "汇总页应有“能量校准 (eV)”一行")
+    assert summary["能量校准 (eV)"] == 0.0
+
+
+def test_overview_and_summary_round_r_squared_to_four_places_and_the_shift_to_three(tmp_path):
+    """R² 保留 4 位小数、拟合漂移保留 3 位，总览里只写在该区域的第一行；单区域汇总页的位数相同。"""
+    packed = call(_analysis)
+    region, result = call(getitem, packed, 0), call(getitem, packed, 1)
+    result["refined"].r_squared, result["refined"].shift_eV = 0.98766, 0.1234
+    out = call(export_integrated_report, tmp_path / "integrated.xlsx", [(region, result)])
+    wb = openpyxl.load_workbook(out)
+    overview = _sheet(wb, "总览")
+    assert (overview.cell(7, 6).value, overview.cell(7, 7).value) == (0.9877, 0.123)
+    assert overview.cell(8, 6).value in (None, "") and overview.cell(8, 7).value in (None, "")  # 只写在首行
+    out = call(export_report, tmp_path / "single.xlsx", region, result, result["refined"])
+    wb = openpyxl.load_workbook(out)
+    summary = {row[0]: row[1] for row in _sheet(wb, "Summary").values if row[0]}
+    require({"拟合漂移 (eV)", "R²"} <= set(summary), "汇总页应有拟合漂移和 R² 两行")
+    assert (summary["拟合漂移 (eV)"], summary["R²"]) == (0.123, 0.9877)
+
+
+def test_uncertainty_note_lists_its_three_parts_one_per_line():
+    """不确定度说明：CNN 标准差的含义、适用范围、验证说明各占一行，末尾没有换行。"""
+    from autoxps.core.results import SCOPE_NOTE, VALIDATION_NOTE
+    from autoxps.report import xlsx
+
+    note = call(getattr, xlsx, "_UNCERTAINTY_NOTE")
+    lines = note.split("\n")
+    assert len(lines) == 3 and not note.endswith("\n")
+    assert lines[0].startswith("CNN采样标准差反映 MC-Dropout 采样波动") and lines[0].endswith("请重新分析后比较。")
+    assert lines[1] == SCOPE_NOTE and lines[2] == VALIDATION_NOTE
+
+
+def test_sheet_name_search_numbers_collisions_up_to_the_number_that_is_free():
+    """工作表名唯一化：不重名时原名不动；重名依次试 ~2、~3……直到不重名为止；短名字自身带的 ~2 后面再接一个；
+    恰好 31 个字符、以 ~2 结尾的名字，它的 ~2 候选与原名相同，要试到 ~3；已用名再多也能在有限步内找到不重名的名字。"""
+    from autoxps.report.xlsx import _unique_sheet_name
+
+    assert call(_unique_sheet_name, "Co2p", set()) == "Co2p"
+    assert call(_unique_sheet_name, "Co2p", {"CO2P"}) == "Co2p~2"
+    assert call(_unique_sheet_name, "Co2p", {"Co2p", "co2p~2", "Co2p~3"}) == "Co2p~4"
+    assert call(_unique_sheet_name, "Co2p~2", {"Co2p~2"}) == "Co2p~2~2"
+    full = "Co2p" + "x" * 25 + "~2"  # 31 个字符
+    assert len(full) == 31 and call(_unique_sheet_name, full, {full}) == full[:29] + "~3"
+    assert call(_unique_sheet_name, full, {full, full[:29] + "~3"}) == full[:29] + "~4"
+    used = {"Co2p", *[f"Co2p~{i}" for i in range(2, 12)]}
+    assert call(_unique_sheet_name, "Co2p", used) == "Co2p~12"
+    assert call(_unique_sheet_name, "Co2p", used) == "Co2p~13"  # 上一次的结果记入了已用名

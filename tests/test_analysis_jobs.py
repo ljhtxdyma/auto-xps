@@ -107,7 +107,8 @@ def test_background_completion_keeps_source_after_tab_switch(job_window, existin
         assert "_source_region" not in win._analyses[id(a)]
     finally:
         predictor.release.set()
-        worker.wait(5000)
+        if isValid(worker):  # 界面已回收线程对象时同样说明线程已结束，不必再等
+            worker.wait(5000)
         QApplication.processEvents()
 
 
@@ -178,15 +179,18 @@ def test_completion_slot_runs_in_gui_thread(job_window):
     assert threads == [QApplication.instance().thread()]
 
 
-def test_busy_import_is_rejected_and_close_waits_for_safe_completion(job_window, tmp_path):
+def test_busy_import_is_rejected_and_close_waits_for_safe_completion(job_window, tmp_path, monkeypatch):
     from PySide6.QtGui import QCloseEvent
+    from PySide6.QtWidgets import QFileDialog
 
     win = job_window
     predictor = ControlledPredictor()
     call(win._start_worker, predictor, win._regions[0])
+    # 对话框一律替换：守卫一旦失效，真实的打开会话对话框会一直等用户，用例挂起而不是失败
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
     try:
         assert predictor.started.wait(2)
-        win.load_file(tmp_path / "unrelated.csv")
+        call(win.load_file, tmp_path / "unrelated.csv")
         call(win._on_open_session)
         assert len(win._regions) == 2
         assert "分析进行中" in win.statusBar().currentMessage()

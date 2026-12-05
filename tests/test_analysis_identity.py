@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication
 from autoxps.core.model import XPSRegion
 from autoxps.gui.main_window import MainWindow
 from contracts import call
+from table_views import cell_text, current_table
 
 
 def test_same_named_regions_keep_distinct_results_and_export(tmp_path, monkeypatch):
@@ -35,7 +36,7 @@ def test_same_named_regions_keep_distinct_results_and_export(tmp_path, monkeypat
         for index in (0, 1, 0):
             win._tabs.setCurrentIndex(index)
             assert win._last_analysis is results[index]
-            assert win.current_table().item(0, 1).text() == f"{results[index]['fractions'][0]:.2f}"
+            assert cell_text(current_table(win), 0, 1) == f"{results[index]['fractions'][0]:.2f}"
 
         exported = []
 

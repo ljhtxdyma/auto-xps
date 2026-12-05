@@ -21,10 +21,13 @@ from autoxps.core.results import (  # noqa: E402
     refined_fraction_label,
 )
 
-_UNCERTAINTY_NOTE = (
+# 三段说明各占一行；写成 join 而不是用 + 连接：模块级表达式里的运算符一旦变异，导入就会失败
+_UNCERTAINTY_NOTE = "\n".join((
     "CNN采样标准差反映 MC-Dropout 采样波动，不是精修置信区间；精修不确定度未计算。"
-    "旧峰归一权重保留历史数字，与 CNN 基准不同，请重新分析后比较。"
-) + "\n" + SCOPE_NOTE + "\n" + VALIDATION_NOTE
+    "旧峰归一权重保留历史数字，与 CNN 基准不同，请重新分析后比较。",
+    SCOPE_NOTE,
+    VALIDATION_NOTE,
+))
 _UNRECORDED = "未记录"
 
 
@@ -138,13 +141,17 @@ def _unique_sheet_name(name: str, used: set[str]) -> str:
     """Excel 工作表名唯一化（≤31 字符，重名加序号，清洗非法字符）。"""
     safe = re.sub(r"[\[\]:*?/\\\x00-\x1f]", "-", name).strip("'")[:31].rstrip("'") or "区域"
     used_folded = {existing.casefold() for existing in used}
-    candidate, i = safe, 2
-    while candidate.casefold() in used_folded:
+    if safe.casefold() not in used_folded:
+        used.add(safe)
+        return safe
+    # 候选 safe~2、safe~3……互不相同，已用名只有 len(used) 个：查 len(used) + 1 个候选必有不重名的
+    for i in range(2, len(used) + 3):
         suffix = f"~{i}"
         candidate = f"{safe[:31 - len(suffix)]}{suffix}"
-        i += 1
-    used.add(candidate)
-    return candidate
+        if candidate.casefold() not in used_folded:
+            used.add(candidate)
+            return candidate
+    raise AssertionError("工作表名唯一化没有在有限个候选里找到不重名的名字")
 
 
 def _write_overview_sheet(wb, region_results, energy_shifts=None) -> None:

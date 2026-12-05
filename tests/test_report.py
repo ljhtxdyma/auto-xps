@@ -11,7 +11,7 @@ import pytest
 from autoxps.core.model import XPSRegion
 from autoxps.fit.refine import RefineResult
 from autoxps.report.xlsx import export_report
-from contracts import call, raises
+from contracts import call, raises, require
 
 REFS = Path(__file__).parents[1] / "data" / "references"
 
@@ -184,7 +184,9 @@ def test_integrated_report_sheets_and_overview(tmp_path):
     # 数据页表头 + 首行数值
     dw = wb["Co2p"]
     assert dw.cell(1, 1).value == "Binding Energy (eV)" and dw.cell(1, 2).value == "Counts"
-    assert abs(dw.cell(2, 1).value - 775.0) < 1e-6
+    first_energy = dw.cell(2, 1).value
+    require(first_energy is not None, "数据页第 2 行第 1 列应是第一个结合能")
+    assert abs(first_energy - 775.0) < 1e-6
     # 归属页全行
     idw = wb["元素归属"]
     assert [idw.cell(1, c).value for c in range(1, 7)] == [

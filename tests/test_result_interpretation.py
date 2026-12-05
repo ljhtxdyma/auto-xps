@@ -9,6 +9,7 @@ from autoxps.core.results import RAW_REFERENCE_BASIS, analysis_notes, model_coun
 from autoxps.fit.refine import RefineResult
 from autoxps.gui.main_window import MainWindow
 from contracts import call, raises, require
+from table_views import cell, cell_text, current_table, header_text
 
 
 @pytest.fixture
@@ -36,10 +37,10 @@ def result_window(tmp_path):
 
 def test_cnn_spread_is_attached_only_to_cnn_fraction(result_window):
     win, _, _ = result_window
-    table = win.current_table()
-    assert [table.item(0, i).text() for i in range(4)] == ["Co metal", "0.70", "±0.03", "0.10"]
-    assert [table.item(1, i).text() for i in range(4)] == ["CoO", "0.30", "±0.04", "0.90"]
-    assert table.item(1, 0).font().bold()
+    table = current_table(win)
+    assert [cell_text(table, 0, i) for i in range(4)] == ["Co metal", "0.70", "±0.03", "0.10"]
+    assert [cell_text(table, 1, i) for i in range(4)] == ["CoO", "0.30", "±0.04", "0.90"]
+    assert cell(table, 1, 0).font().bold()
     assert "不是精修置信区间" in win._result_note.text()
     assert "未达标案例" in win._result_note.text()
     assert "60%" in win._result_note.text()
@@ -52,14 +53,16 @@ def test_model_components_and_residual_share_calibrated_units(result_window, nor
     win._manual_shift = shift
     win._view_flags.update(normalize=normalized, residual=True, raw=False)
     call(win._render_current)
-    assert not win.canvas._raw_item.isVisible()
-    curves = {item.name(): item.getData() for item in win.canvas._analysis_items}
-    refined = result["refined"]
-    for name in ("CoO", "拟合包络", "残差"):
-        np.testing.assert_allclose(curves[name][0], refined.grid + shift)
+    raw_item = win.canvas._raw_item
+    require(raw_item is not None, "重新绘制后原始谱曲线应已建立")  # 为 None 时测试代码会在 isVisible 上报错
+    assert not raw_item.isVisible()
+    curves = {item.name(): call(item.getData) for item in win.canvas._analysis_items}
+    refined = call(getitem, result, "refined")
+    for name in ("CoO", "拟合包络", "残差"):  # 相分量、拟合包络、残差三条曲线都要画出来
+        np.testing.assert_allclose(call(getitem, call(getitem, curves, name), 0), call(getattr, refined, "grid") + shift)
     divisor = 100. if normalized else 1.
-    np.testing.assert_allclose(curves["拟合包络"][1], [20/divisor, 60/divisor, 10/divisor])
-    np.testing.assert_allclose(curves["残差"][1], np.full(3, -.18 * 60/divisor), atol=1e-12)
+    np.testing.assert_allclose(call(getitem, call(getitem, curves, "拟合包络"), 1), [20/divisor, 60/divisor, 10/divisor])
+    np.testing.assert_allclose(call(getitem, call(getitem, curves, "残差"), 1), np.full(3, -.18 * 60/divisor), atol=1e-12)
     np.testing.assert_equal(region.be, [770, 771, 772, 773])
 
 
@@ -67,7 +70,7 @@ def test_result_notes_distinguish_unconverged_good_and_poor_fit(result_window):
     win, region, result = result_window
     nofit = dict(result, refined=None)
     call(win._display_analysis, nofit)
-    assert win.current_table().item(0, 3).text() == "—"
+    assert cell_text(current_table(win), 0, 3) == "—"
     assert "仅有 CNN" in win._result_note.text()
     assert win.canvas._summary_label.isHidden()
     assert call(model_counts_scale, region, None) == 100.
@@ -86,8 +89,8 @@ def test_reordered_phases_align_in_table_and_comparison(result_window):
     result["refined"].phases = ["CoO", "Co metal"]
     result["refined"].fractions = np.array([.9, .1])
     call(win._display_analysis, result)
-    assert win.current_table().item(0, 3).text() == "0.10"
-    assert win.current_table().item(1, 3).text() == "0.90"
+    assert cell_text(current_table(win), 0, 3) == "0.10"
+    assert cell_text(current_table(win), 1, 3) == "0.90"
     assert "最大分数差" not in win._result_note.text()
 
 
@@ -97,14 +100,14 @@ def test_legacy_weights_stay_visible_with_explicit_basis_and_no_false_gap(result
     win, _, result = result_window
     result["refined"].fraction_basis = PEAK_REFERENCE_BASIS
     call(win._display_analysis, result)
-    table = win.current_table()
-    assert table.item(0, 3).text() == "0.10"
-    assert table.horizontalHeaderItem(3).text() == "精修旧峰归一权重"
+    table = current_table(win)
+    assert cell_text(table, 0, 3) == "0.10"
+    assert header_text(table, 3) == "精修旧峰归一权重"
     assert "历史结果" in win._result_note.text()
     assert "最大分数差" not in win._result_note.text()
     result["refined"].fraction_basis = RAW_REFERENCE_BASIS
     call(win._display_analysis, result)
-    assert table.horizontalHeaderItem(3).text() == "精修原参考系数"
+    assert header_text(table, 3) == "精修原参考系数"
     assert "60%" in win._result_note.text()
 
 
@@ -161,7 +164,7 @@ def test_smoothing_and_normalization_use_one_divisor(result_window):
     counts[7] = 110.
     region = call(XPSRegion, "Co2p", np.arange(770., 785.), counts)
     win._current_region = region
-    fitted = result["refined"]
+    fitted = call(getitem, result, "refined")
     fitted.grid = region.be.copy()
     fitted.model_curve = counts / 110.
     fitted.normalization_peak = 110.
@@ -170,10 +173,11 @@ def test_smoothing_and_normalization_use_one_divisor(result_window):
     call(win._render_current)
     divisor = float(call(smooth_counts, counts).max())
     assert divisor < counts.max()
-    np.testing.assert_allclose(win.canvas._raw_item.getData()[1], call(smooth_counts, counts) / divisor)
-    curves = {item.name(): item.getData()[1] for item in win.canvas._analysis_items}
-    np.testing.assert_allclose(curves["拟合包络"], counts / divisor)
-    np.testing.assert_allclose(curves["残差"], np.full(15, -.18 * 110 / divisor), atol=1e-12)
+    raw_data = call(call(getattr, win.canvas._raw_item, "getData"))
+    np.testing.assert_allclose(call(getitem, raw_data, 1), call(smooth_counts, counts) / divisor)
+    curves = {item.name(): call(getitem, call(item.getData), 1) for item in win.canvas._analysis_items}
+    np.testing.assert_allclose(call(getitem, curves, "拟合包络"), counts / divisor)
+    np.testing.assert_allclose(call(getitem, curves, "残差"), np.full(15, -.18 * 110 / divisor), atol=1e-12)
 
 
 @pytest.mark.parametrize("peak", [0., 1e-15])

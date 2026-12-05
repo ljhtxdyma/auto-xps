@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 
-from contracts import call, raises
+from contracts import call, raises, require
 
 
 @pytest.fixture(scope="module")
@@ -157,6 +157,7 @@ def test_export_png_and_csv(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *w, **k: (str(csvf), "")))
     call(win._on_export_csv)
+    require(csvf.is_file(), "导出的 CSV 应已写入")
     text = csvf.read_text(encoding="utf-8").splitlines()
     assert text[0] == "be_ev,counts"
     assert len(text) == 51
@@ -247,6 +248,7 @@ def test_export_csv_with_model_column(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getSaveFileName",
                         staticmethod(lambda *w, **k: (str(out), "")))
     call(win._on_export_csv)
+    require(out.is_file(), "导出的 CSV 应已写入")
     lines = out.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "be_ev,counts,model" and len(lines) == 31
     peak = max(lines[1:], key=lambda ln: float(ln.split(",")[1]))  # 峰位行：模型≈实测
@@ -288,6 +290,45 @@ def test_transform_edge_windows_and_fractional_peak():
     # 峰值小于 1 的谱照样归一到 max=1
     frac = call(normalize_counts, np.array([0.5, 0.25]))
     assert frac.max() == pytest.approx(1.0)
+
+
+def test_default_smoothing_window_is_seven_points_from_five_points_on():
+    """默认窗口 7 点：5 点谱用 5 点窗平滑（不再直通），7 点谱用满 7 点窗，更长的谱仍是 7 点窗。"""
+    from scipy.signal import savgol_filter
+
+    from autoxps.gui.canvas import smooth_counts
+
+    five = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    np.testing.assert_allclose(call(smooth_counts, five), savgol_filter(five, 5, 2))
+    seven = np.array([1.0, 2.0, 4.0, 3.0, 5.0, 2.0, 1.0])
+    np.testing.assert_allclose(call(smooth_counts, seven), savgol_filter(seven, 7, 2))
+    fifteen = np.array([1.0, 2.0, 4.0, 3.0, 5.0, 2.0, 1.0] * 2 + [3.0])
+    np.testing.assert_allclose(call(smooth_counts, fifteen), savgol_filter(fifteen, 7, 2))
+
+
+def test_display_divisor_of_an_all_zero_spectrum_is_one():
+    """全零谱归一化时的显示除数是 1：实测与模型都除以 1，数值不变。"""
+    from autoxps.core.model import XPSRegion
+    from autoxps.gui.canvas import display_normalizer
+
+    region = call(XPSRegion, name="flat", be=np.linspace(280, 290, 9), counts=np.zeros(9))
+    assert call(display_normalizer, region, smooth=False, normalize=True) == 1.0
+    assert call(display_normalizer, region, smooth=True, normalize=True) == 1.0
+
+
+def test_show_region_without_a_shift_keeps_the_energy_axis(qapp):
+    """不传 shift 时按原轴绘制：实测曲线的横坐标就是区域的结合能；平滑与归一化只改纵坐标。"""
+    from autoxps.core.model import XPSRegion
+    from autoxps.gui.canvas import SpectrumCanvas
+
+    canvas = call(SpectrumCanvas)
+    be = np.linspace(280, 300, 41)
+    region = call(XPSRegion, name="t", be=be, counts=np.exp(-((be - 290) / 2) ** 2) * 100 + 1)
+    canvas.show_region(region, smooth=True, normalize=True)
+    data = call(call(getattr, canvas._raw_item, "getData"))
+    np.testing.assert_array_equal(call(getitem, data, 0), be)
+    assert np.max(call(getitem, data, 1)) == pytest.approx(1.0, abs=1e-6)
+    canvas.close()
 
 
 def test_overlay_state_survives_transform_but_exits_on_tab(qapp):

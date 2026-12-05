@@ -18,6 +18,7 @@ from autoxps.identify.engine import Assignment, RegionReport, identify_region
 from autoxps.knowledge.textbook import TextbookKB
 from autoxps.report.xlsx import export_integrated_report
 from contracts import call
+from table_views import cell
 
 
 @pytest.fixture(scope="module")
@@ -188,7 +189,7 @@ def test_full_verdict_survives_gui_session_and_excel(kb, tmp_path):
         assert len(rows) == 1 and len(rows[0]) == 6
         verdict = rows[0][5]
         assert "证据不足" in verdict and "元素" in verdict
-        item = win._identify.item(0, 5)
+        item = cell(win._identify, 0, 5)
         assert item.data(Qt.UserRole) == item.toolTip() == verdict
         assert "需补测" not in item.text()
         assert "[其他候选]" in win._log.toPlainText()
@@ -208,7 +209,7 @@ def test_full_verdict_survives_gui_session_and_excel(kb, tmp_path):
         old_path = call(save_workspace, tmp_path / "old.axp.json", win._regions, {}, [], call(snapshot_state, win))
         call(restore_workspace, win, call(read_workspace, old_path))
         assert call(win._identify_rows) == old_rows
-        assert win._identify.item(0, 5).text() == "否决(缺元素 O)"
+        assert cell(win._identify, 0, 5).text() == "否决(缺元素 O)"
         call(win._on_textbook_clicked)
         assert call(getitem, call(getitem, call(win._identify_rows), 0), 5) == verdict
     finally:

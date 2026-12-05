@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
 from contracts import call, require
+from table_views import cell_text, current_table
 
 
 @pytest.fixture
@@ -47,7 +48,9 @@ def test_switch_to_unanalyzed_region_does_not_copy_result(navigation_window, mon
     win = navigation_window
     iron = result_for("iron-only-phase")
     call(win._on_analysis_done, iron)
-    win.canvas.show_analysis([], model=(win._current_region.be, win._current_region.counts))
+    first = win._current_region
+    require(first is not None, "夹具切到第一页后应有当前区域")
+    win.canvas.show_analysis([], model=(first.be, first.counts))
     win.canvas.show_summary("Fe2p lmfit R²=0.99")
     registered = dict(win._analyses)
 
@@ -56,7 +59,7 @@ def test_switch_to_unanalyzed_region_does_not_copy_result(navigation_window, mon
     assert win._current_region is win._regions[1]
     assert win._last_analysis is None
     assert win._analyses == registered
-    assert win.current_table().rowCount() == 0
+    assert current_table(win).rowCount() == 0
     assert not win.canvas._analysis_items
     assert win.canvas._summary_label.isHidden()
     from autoxps.report import xlsx
@@ -66,6 +69,7 @@ def test_switch_to_unanalyzed_region_does_not_copy_result(navigation_window, mon
     monkeypatch.setattr(xlsx, "export_report", lambda path, region, cnn, refined, **kw:
                         exported.append((region, cnn)) or path)
     call(win._on_export_clicked)
+    assert len(exported) == 1, "已有结果的全工作区报告应导出一次"
     assert exported[0][0] is win._regions[0]
     assert exported[0][1]["phases"] == ["iron-only-phase"]
     assert win._last_analysis is None  # 全工作区报告不会把已有结果移植到当前未分析谱
@@ -83,7 +87,7 @@ def test_switch_restores_each_regions_result_and_export(navigation_window, monke
     for index, result in ((0, iron), (1, copper), (0, iron)):
         win._tabs.setCurrentIndex(index)
         assert win._last_analysis is result
-        assert win.current_table().item(0, 0).text() == result["phases"][0]
+        assert cell_text(current_table(win), 0, 0) == result["phases"][0]
         assert win._analyses[id(win._regions[0])] is iron
         assert win._analyses[id(win._regions[1])] is copper
 

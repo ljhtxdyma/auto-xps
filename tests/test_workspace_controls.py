@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
 from contracts import call, require
+from table_views import cell
 
 
 @pytest.fixture
@@ -133,13 +134,30 @@ def test_identify_short_source_keeps_full_source_across_restore(window):
     from autoxps.gui.workspace import _restore_identification
     source = r"E:\deep\experiment\sample.vms · Cu2p"
     table = call(window._identify_table)
+    require(table is not None, "化学态归属入口应生成归属表")
     table.setRowCount(1)
     table.setItem(0, 0, call(_identify_cell, source, 0))
-    assert table.item(0, 0).text() == "sample.vms · Cu2p"
-    assert table.item(0, 0).toolTip() == source
+    assert cell(table, 0, 0).text() == "sample.vms · Cu2p"
+    assert cell(table, 0, 0).toolTip() == source
     rows = call(window._identify_rows)
     assert rows[0][0] == source
     call(_restore_identification, window, rows)
-    assert table.item(0, 0).text() == "sample.vms · Cu2p"
+    assert cell(table, 0, 0).text() == "sample.vms · Cu2p"
     assert call(getitem, call(getitem, call(window._identify_rows), 0), 0) == source
     assert window._tabs.minimumHeight() >= 190
+
+
+def test_identify_rows_put_dashes_where_nothing_matches_and_keep_the_score_column():
+    from types import SimpleNamespace
+
+    from autoxps.gui.main_window import _identify_cell, _identify_row_values
+
+    best = SimpleNamespace(state="C-C", z_total=0.12, verdict="高可信")
+    report = SimpleNamespace(region="C1s", source="A 路 Co2p.vgz", element="C", orbital="1s",
+                             be_measured=284.8, best=best)
+    assert call(_identify_row_values, report) == ["A 路 Co2p.vgz · C1s", "C 1s", "284.80", "C-C", "0.12", "高可信"]
+    report.best, report.source = None, ""
+    assert call(_identify_row_values, report) == ["C1s", "C 1s", "284.80", "—", "—", "无匹配"]
+    # 来源为空时首列只显示区域名，不留分隔符；完整文字保留在提示里
+    assert call(_identify_cell, "C1s", 0).text() == "C1s"
+    assert call(_identify_cell, "C1s", 0).toolTip() == "C1s"

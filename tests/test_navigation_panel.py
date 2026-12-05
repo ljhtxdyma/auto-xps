@@ -15,7 +15,7 @@ from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.gui.navigation import WorkspaceNavigation, _analysis_status
 from autoxps.gui.theme import COLORS, FONT_SIZE, apply_theme
-from contracts import call
+from contracts import call, require
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +62,13 @@ def visible_indices(tree):
             if not item.isHidden() and not item.parent().isHidden()]
 
 
+def current_item(widget):
+    """当前选中项；没有选中项时是断言失败，不是测试代码里的 AttributeError。"""
+    current = call(call(getattr, widget.tree, "currentItem"))
+    require(current is not None, "导航树里应有选中项")
+    return current
+
+
 def test_samples_preserve_original_names_identity_and_source(panel):
     widget, regions, _ = panel
     assert widget.tree.topLevelItemCount() == 3
@@ -96,7 +103,7 @@ def test_search_clear_restores_all_regions_without_selection_signal(panel):
     assert visible_indices(widget.tree) == [4]
     widget.search.clear()
     assert visible_indices(widget.tree) == list(range(5))
-    assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 0
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 0
     assert spy.count() == 0
 
 
@@ -107,10 +114,52 @@ def test_programmatic_selection_and_refresh_have_no_feedback_loop(panel):
     widget.set_current(2)
     widget.set_regions(regions, results)
     assert widget.search.text() == "beta"
-    assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 2
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 2
     assert spy.count() == 0
     widget.set_current(999)
     assert widget.tree.currentItem() is None and spy.count() == 0
+
+
+def test_refresh_keeps_the_first_region_selected_when_the_order_changes(panel):
+    """第 0 个区域也是有效选择：重排后选中项仍跟着原来那条谱，而不是退回第 0 个位置。"""
+    widget, regions, results = panel
+    widget.set_current(0)
+    spy = QSignalSpy(widget.regionSelected)
+    reordered = [regions[1], regions[2], regions[0], regions[3], regions[4]]
+    widget.set_regions(reordered, results)
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 2
+    assert current_item(widget).toolTip(0) == regions[0].meta["source_path"]
+    assert spy.count() == 0
+
+
+def test_search_text_contains_the_sample_label_and_the_summary_counts_the_matches(qapp, tmp_path):
+    """样本名不一定出现在来源路径里：按样本名检索也要能筛出它的区域；摘要写出匹配的区域数。"""
+    widget = call(WorkspaceNavigation)
+
+    def region(name, run, group):
+        return call(XPSRegion, name, np.array([1., 2., 3.]), np.array([1., 2., 1.]),
+                    {"source_path": str(tmp_path / f"{run}.vgz"), "group": group})
+
+    regions = [region("Cu2p", "run7", "cathode-A"), region("O1s", "run7", "cathode-A"),
+               region("Cu2p", "run8", "anode-B")]
+    widget.set_regions(regions, {})
+    assert widget.tree.topLevelItem(0).text(0) == "run7 · cathode-A"
+    widget.search.setText("cathode")
+    assert visible_indices(widget.tree) == [0, 1]
+    assert widget._summary.text() == "2 个样本 · 2 / 3 个区域"
+    widget.search.setText("run8")
+    assert visible_indices(widget.tree) == [2]
+    assert widget._summary.text() == "2 个样本 · 1 / 3 个区域"
+    widget.close()
+
+
+def test_status_tooltip_and_bold_sample_name_sit_in_their_own_columns(panel):
+    """状态列的提示就是状态文字；加粗只作用于样本名列。"""
+    widget, _, _ = panel
+    items = call(child_items, widget.tree)
+    assert [item.toolTip(1) for item in items] == ["未分析", "CNN 估计", "已精修", "拟合待复核", "拟合待复核"]
+    group = widget.tree.topLevelItem(1)
+    assert group.font(0).bold() and not group.font(1).bold()
 
 
 def test_refresh_preserves_logical_region_when_order_changes(panel):
@@ -119,8 +168,8 @@ def test_refresh_preserves_logical_region_when_order_changes(panel):
     spy = QSignalSpy(widget.regionSelected)
     reordered = [regions[2], regions[0], regions[1], regions[3], regions[4]]
     widget.set_regions(reordered, results)
-    assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 0
-    assert widget.tree.currentItem().toolTip(0) == regions[2].meta["source_path"]
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 0
+    assert current_item(widget).toolTip(0) == regions[2].meta["source_path"]
     assert spy.count() == 0
 
 
@@ -129,7 +178,7 @@ def test_replacement_snapshot_preserves_valid_index_and_empty_clears_it(panel):
     widget.set_current(1)
     replacement = [call(XPSRegion, region.name, region.be, region.counts, region.meta.copy()) for region in regions]
     widget.set_regions(replacement, {})
-    assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 1
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 1
     widget.set_regions([], {})
     assert widget.tree.currentItem() is None and widget.tree.topLevelItemCount() == 0
     assert widget._summary.text() == "尚未导入数据"
@@ -173,7 +222,7 @@ def test_analysis_status_refresh_does_not_select_or_modify_results(panel):
     spy = QSignalSpy(widget.regionSelected)
     widget.set_regions(regions, results)
     assert call(getitem, call(child_items, widget.tree), 0).text(1) == "已精修"
-    assert widget.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == 1
+    assert current_item(widget).data(0, Qt.ItemDataRole.UserRole) == 1
     assert spy.count() == 0 and results[id(regions[0])]["refined"].r_squared == .99
 
 

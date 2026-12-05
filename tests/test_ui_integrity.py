@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from operator import getitem
 from pathlib import Path
 import shutil
 import subprocess
@@ -239,6 +240,7 @@ def test_overlay_enables_normalization_restores_and_exits_with_real_clicks(windo
 
 def test_fwhm_alias_and_old_workspace_field_preserve_numerical_value(window, tmp_path):
     region = window._current_region
+    require(region is not None, "夹具切到区域页后应有当前区域")
     curve = region.counts / region.counts.max()
     refined = call(RefineResult, ["A"], np.array([1.]), .1, .42, .99,
                            curve, region.be, [("A", curve)], region.counts.max())
@@ -251,7 +253,9 @@ def test_fwhm_alias_and_old_workspace_field_preserve_numerical_value(window, tmp
     path = tmp_path / "旧现场.json"
     call(save_workspace, path, window._regions, window._analyses, [], call(snapshot_state, window))
     payload = json.loads(path.read_text(encoding="utf-8"))
-    serialized = payload["analyses"][0]["result"]["refined"]
+    analyses = call(getitem, payload, "analyses")
+    require(len(analyses) == 1, "保存的会话应带有一份分析结果")
+    serialized = call(getitem, call(getitem, call(getitem, analyses, 0), "result"), "refined")
     require(isinstance(serialized, dict), "保存的会话应带有精修结果")  # 没有保存时按断言报出，不是测试代码里的 TypeError
     assert serialized["sigma_eV"] == .42 and "fwhm_eV" not in serialized
     serialized.pop("fraction_basis")  # 历史会话只有 sigma_eV，没有新基准声明。

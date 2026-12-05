@@ -20,6 +20,7 @@ from autoxps.knowledge.library import ReferenceLibrary
 from autoxps.paths import data_path
 from autoxps.report.xlsx import export_integrated_report, export_report
 from contracts import call, raises, require
+from table_views import cell_text, current_table, header_text
 
 
 @pytest.fixture(scope="module")
@@ -223,8 +224,8 @@ def test_restored_gui_pages_label_each_basis_when_selected(tmp_path):
         for index, label in ((0, "精修旧峰归一权重"), (1, "精修原参考系数"), (0, "精修旧峰归一权重")):
             win._tabs.setCurrentIndex(index)
             app.processEvents()
-            assert win.current_table().horizontalHeaderItem(3).text() == label
-            assert win.current_table().item(0, 3).text() == "0.80"
+            assert header_text(current_table(win), 3) == label
+            assert cell_text(current_table(win), 0, 3) == "0.80"
             assert ("最大分数差" in win._result_note.text()) == (index == 1)
     finally:
         win.close()

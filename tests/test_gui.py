@@ -7,6 +7,7 @@ import pytest
 
 from autoxps.core.importers import sniff_and_import
 from contracts import call, child_environment, raises, require
+from table_views import cell, cell_text, current_table
 
 DATA = Path(__file__).parent / "data"
 
@@ -69,11 +70,11 @@ def test_analysis_result_fills_table(qapp, tmp_path):
         "spectrum": np.ones(701),
     }
     call(win._on_analysis_done, result)
-    table = win.current_table()
+    table = current_table(win)
     assert table.rowCount() == 3
-    assert table.item(1, 0).text() == "CoO"
-    assert table.item(1, 1).text() == "0.50"
-    assert table.item(0, 2).text() == "±0.01"
+    assert cell_text(table, 1, 0) == "CoO"
+    assert cell_text(table, 1, 1) == "0.50"
+    assert cell_text(table, 0, 2) == "±0.01"
 
 
 def test_analyze_without_region_warns(qapp):
@@ -191,7 +192,7 @@ def test_analyze_button_full_path(qapp, tmp_path, monkeypatch):
             QCoreApplication.processEvents()
             time.sleep(.005)
         assert win._worker is None
-        assert win.current_table().rowCount() == 3
+        assert current_table(win).rowCount() == 3
         assert "完成" in win._log.toPlainText()
         assert loads == [(model_dir, refs_dir)]
         assert call(win._get_predictor, win._current_region) is win._predictors["co2p"]
@@ -693,7 +694,11 @@ def test_main_window_layout_constants(qapp, tmp_path):
     load(win, f, 1)
 
     assert win._log.maximumHeight() > 110  # 日志随可调分栏扩展
-    log_m = win._log.parentWidget().layout().contentsMargins()
+    log_page = win._log.parentWidget()
+    require(log_page is not None, "日志表应放在带边距的页容器里")
+    log_layout = call(call(getattr, log_page, "layout"))
+    require(log_layout is not None, "日志表的页容器应有布局")
+    log_m = call(call(getattr, log_layout, "contentsMargins"))
     assert (log_m.left(), log_m.top(), log_m.right(), log_m.bottom()) == (6, 6, 6, 6)
     assert not win.centralWidget().childrenCollapsible()
     assert not win._plot_splitter.childrenCollapsible()
@@ -702,7 +707,7 @@ def test_main_window_layout_constants(qapp, tmp_path):
     assert (m.left(), m.top(), m.right(), m.bottom()) == (10, 8, 10, 8)
     assert central.spacing() == 6
 
-    table = win.current_table()
+    table = current_table(win)
     assert (table.rowCount(), table.columnCount()) == (0, 4)
     header = table.horizontalHeader()
     assert header.sectionResizeMode(0) == QHeaderView.Stretch
@@ -770,10 +775,10 @@ def test_fill_table_dominant_emphasis_and_model_scale(qapp):
     )
     table = win._region_tables[0]
     # dominant = 0（精修后 Co3O4 = 1.0）
-    assert table.item(0, 0).font().bold() is True
-    assert table.item(1, 0).font().bold() is False
-    assert table.item(0, 1).background().color() == QColor("#E8F1FC")
-    assert table.item(1, 1).background().color() != QColor("#E8F1FC")
+    assert cell(table, 0, 0).font().bold() is True
+    assert cell(table, 1, 0).font().bold() is False
+    assert cell(table, 0, 1).background().color() == QColor("#E8F1FC")
+    assert cell(table, 1, 1).background().color() != QColor("#E8F1FC")
     # 拟合包络叠加曲线的峰值 ≈ 实测计数最大值（× 标度正确）
     model_item = [it for it in win.canvas._analysis_items if it.name() == "拟合包络"]
     assert model_item, "应绘制拟合包络"
@@ -805,9 +810,9 @@ def test_canvas_analysis_pens_and_overlays(qapp):
         residual=(grid, np.full(71, -5.0)),
     )
     pens = [item.opts["pen"].widthF() for item in canvas._analysis_items]
-    assert pens[0] == pytest.approx(1.6)  # 相分量
-    assert pens[2] == pytest.approx(1.1)  # 拟合包络
-    assert pens[3] == pytest.approx(1.0)  # 残差
+    assert call(getitem, pens, 0) == pytest.approx(1.6)  # 相分量
+    assert call(getitem, pens, 2) == pytest.approx(1.1)  # 拟合包络
+    assert call(getitem, pens, 3) == pytest.approx(1.0)  # 残差
 
     canvas.show_summary("R² = 0.999")
     call(canvas._position_summary)

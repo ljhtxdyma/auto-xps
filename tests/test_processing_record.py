@@ -386,7 +386,12 @@ def test_summary_sheet_and_diagnostics_carry_the_chain(tmp_path):
         require("变换链" in labels, f"汇总页应有“变换链”一行，实际首列：{labels}")
         index = labels.index("变换链")
         assert book["Summary"].cell(index + 1, 2).value == CHAIN
-        assert list(book["诊断"].values)[1][5].endswith(CHAIN)
+        notes = call(getitem, call(getitem, list(book["诊断"].values), 1), 5)
+        require(isinstance(notes, str), "单区域报告诊断页第 2 行第 6 列应是说明文字")
+        assert notes.endswith(CHAIN)
     with closing(openpyxl.load_workbook(integrated)) as book:
-        require(len(list(book["诊断"].values)) == 2, "整合报告的诊断页应有一行区域数据")
-        assert list(book["诊断"].values)[1][5].endswith(UNRECORDED)
+        rows = list(book["诊断"].values)
+        require(len(rows) == 2, "整合报告的诊断页应有一行区域数据")
+        notes = call(getitem, call(getitem, rows, 1), 5)
+        require(isinstance(notes, str), "整合报告诊断页第 2 行第 6 列应是说明文字")
+        assert notes.endswith(UNRECORDED)
