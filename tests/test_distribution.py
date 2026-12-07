@@ -13,10 +13,12 @@ from setuptools.command.build_py import build_py
 
 from autoxps import runtime_probe
 from contracts import call, raises
+from test_packaging import _shipped_documents
 
 ROOT = Path(__file__).resolve().parents[1]
 DSET_RESOURCES = {f"src/autoxps/core/importers/{name}" for name in
                   ("kratos_dset_schema.py", "kratos_dset_NOTICE.txt", "kratos_dset_LGPL-2.1.txt")}
+GUIDE_DOCUMENTS = frozenset(_shipped_documents())  # AutoXPS.spec 的 DOCS：使用指南及其链接到的文档
 
 
 def _config():
@@ -74,6 +76,7 @@ def _spec_tree(directory):
              "data/assets/splash.png", "data/knowledge/元素XPS知识库.md", "data/knowledge/NOTICE",
              "data/references/ref.txt", "data/references-cu2p/ref.txt", "data/references-fe2p/ref.txt"}
     files.update(DSET_RESOURCES)
+    files.update(GUIDE_DOCUMENTS)
     for family in ("co2p", "cu2p", "fe2p"):
         files.update({f"data/models/{family}/best.json", f"data/models/{family}/best.pt"})
     for filename in files:
@@ -108,11 +111,14 @@ def test_frozen_spec_selects_runtime_assets_and_licenses(tmp_path):
     assert (str(tmp_path / "LICENSE"), ".") in output["datas"]
     assert not any("datasets" in name or "thermo_identify" in name for name in sources)
     assert "data/models/fe2p/best.pt" in sources
+    assert GUIDE_DOCUMENTS <= sources  # “帮助 → 使用指南”读的文档随程序分发，目录布局与仓库一致
+    for document in GUIDE_DOCUMENTS:
+        assert (str(tmp_path / document), str(Path(document).parent)) in output["datas"]
 
 
 @pytest.mark.parametrize("missing", ["LICENSE", "data/models/fe2p/best.pt", "data/assets/splash.png",
                                     "data/knowledge/元素XPS知识库.md", "data/references-cu2p/ref.txt",
-                                    *sorted(DSET_RESOURCES)])
+                                    "docs/public/user-guide.md", *sorted(DSET_RESOURCES)])
 def test_frozen_spec_refuses_missing_required_assets(tmp_path, missing):
     _spec_tree(tmp_path)
     (tmp_path / missing).unlink()

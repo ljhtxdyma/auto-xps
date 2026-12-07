@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import ast
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -81,6 +83,41 @@ def test_migration_dist_assets():
     bat = (dist_assets / "创建桌面快捷方式.bat").read_text(encoding="utf-8")
     assert "AutoXPS.exe" in txt and "迁移" in txt
     assert "AutoXPS.exe" in bat and "Desktop" in bat and "app.ico" in bat
+
+
+def _shipped_documents() -> set[str]:
+    """AutoXPS.spec 里 DOCS 列出的文档（相对仓库根目录）。"""
+    for node in ast.parse((ROOT / "AutoXPS.spec").read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "DOCS":
+            return set(ast.literal_eval(node.value))
+    raise AssertionError("AutoXPS.spec 里应有 DOCS 清单")
+
+
+def _reachable_documents(start: Path) -> set[Path]:
+    """从一份文档出发，沿相对链接能到的全部本地文件（外部网址和页内锚点不算）。"""
+    seen, pending = set(), [start]
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for target in re.findall(r"(?<!!)\[[^\]]*\]\(([^)\s]+)", path.read_text(encoding="utf-8")):
+            name = target.split("#")[0]
+            if re.match(r"[a-z][a-z0-9+.-]*:", name):
+                continue
+            if name and (path.parent / name).resolve().is_file():
+                pending.append((path.parent / name).resolve())
+    return seen
+
+
+def test_documents_shipped_with_the_application_are_exactly_those_the_user_guide_reaches():
+    """应用内“使用指南”只读随程序分发的文档：指南沿相对链接能到的文件都要打包，打包的也都用得上。"""
+    from autoxps.gui.guide import GUIDE
+
+    reachable = {path.relative_to(ROOT).as_posix() for path in call(_reachable_documents, ROOT / GUIDE)}
+    shipped = call(_shipped_documents) | {"LICENSE", "LICENSE-NOTICES.md"}  # 这两份随程序许可另行打包
+    assert reachable <= shipped, f"使用指南链接到但没有随程序分发的文档：{sorted(reachable - shipped)}"
+    assert shipped <= reachable, f"打包了使用指南到不了的文档：{sorted(shipped - reachable)}"
 
 
 def test_open_dialog_filter_includes_vgx():

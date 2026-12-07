@@ -290,6 +290,7 @@ class MainWindow(QMainWindow):
         self._worker: AnalysisWorker | None = None
         self._cancel_requested = False
         self._close_pending = False
+        self._guide = None  # “帮助 → 使用指南”的窗口；关闭只是隐藏，主窗口只留一个
         self._predictors: dict[str, PhasePredictor] = {}  # 族 → 已加载模型（懒加载缓存）
         self._last_analysis: dict | None = None
         self._analyses: dict[int, dict] = {}  # 区域对象标识 → 结果；_regions 持有对象，允许同名谱
@@ -507,6 +508,10 @@ class MainWindow(QMainWindow):
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
         help_menu = menu.addMenu("帮助(&H)")
+        guide_action = QAction("使用指南", self)
+        guide_action.setShortcut(QKeySequence("F1"))
+        guide_action.triggered.connect(self._show_guide)
+        help_menu.addAction(guide_action)
         about_action = QAction("关于 AutoXPS", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -1353,6 +1358,20 @@ class MainWindow(QMainWindow):
             "依赖：PyTorch · PySide6 · pyqtgraph · lmfit\n"
             "方法：xpsdeeplearning (Apache-2.0) · inelasticscattering (MIT)",
         )
+
+    def _show_guide(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from autoxps.gui.guide import GuideWindow
+
+        if self._guide is None:
+            self._guide = GuideWindow(self)
+        if self._guide.load():  # 每次打开都回到指南开头
+            self._guide.show()
+            self._guide.raise_()
+            self._guide.activateWindow()
+        else:
+            QMessageBox.information(self, "使用指南", self._guide.toPlainText())
 
     def _on_export_clicked(self) -> None:
         if not self._has_exportable_results():
