@@ -249,6 +249,60 @@ def test_known_gases_build_losses():
         assert loss.sum() > 0
 
 
+# inelasticscattering 的 data/scatterers.py（da549dde）：(能量损失 eV, σ eV, 面积) 与
+# (指数, 阈值 eV, Fermi 宽 eV, 强度)。loss_functions.py 的文档声明数值取自该文件，逐值列出以便对照。
+UPSTREAM_PEAKS = {
+    "default": [(5.0, 0.15, 8.0)],
+    "He": [(21.2, 0.05, 12.0), (23.03, 0.05, 5.0), (23.67, 0.05, 1.0), (24.01, 0.1, 0.1),
+            (24.2, 0.1, 0.3), (27.0, 6.0, 0.24)],
+    "N2": [(9.1, 1.0, 1.0), (12.95, 0.35, 5.8), (14.15, 0.35, 3.8), (15.95, 0.5, 3.0),
+           (17.6, 0.45, 1.5), (18.6, 0.45, 1.0)],
+    "O2": [(8.5, 0.4, 10.3), (10.0, 1.5, 3.0), (13.1, 0.4, 5.0), (14.1, 0.4, 3.0), (15.3, 0.4, 5.26),
+           (15.3, 0.4, 3.5), (17.0, 0.8, 12.0), (18.8, 0.8, 5.7), (21.2, 0.8, 3.0)],
+}
+UPSTREAM_VACUUM = {
+    "default": (1.0, 2.0, 2.0, 50.0),
+    "He": (0.006, 25.0, 10.0, 0.1),
+    "N2": (0.1, 19.0, 2.0, 30.0),
+    "O2": (0.1, 22.0, 2.0, 230.0),
+}
+
+
+def test_gas_loss_tables_match_the_cited_upstream_values():
+    """气体损失峰表与真空激发参数逐值等于所引上游文件。训练增强的物理背景取决于这些数，
+    抄错一位不会有任何别的测试报出来。"""
+    from autoxps.sim.backends import loss_functions
+
+    peaks = call(getattr, loss_functions, "_PEAKS")
+    vacuum = call(getattr, loss_functions, "_VACUUM")
+    assert {gas: sorted(rows) for gas, rows in peaks.items()} == {gas: sorted(rows) for gas, rows in UPSTREAM_PEAKS.items()}
+    assert dict(vacuum) == UPSTREAM_VACUUM
+
+
+def test_loss_components_follow_the_upstream_formulas():
+    """Gauss 的峰高是 intensity/(σ√(2π))（12/(0.05×2.5066)≈95.747）、面积是 intensity；
+    真空激发是 Fermi 阶跃 × 幂衰减 × 强度，定义同 inelasticscattering 的 model/base_model.py。"""
+    assert call(gauss, np.array([21.2]), 21.2, 0.05, 12.0)[0] == pytest.approx(95.747, rel=1e-5)
+    x = np.linspace(15.0, 30.0, 150001)
+    assert np.trapezoid(call(gauss, x, 21.2, 0.05, 12.0), x) == pytest.approx(12.0, rel=1e-6)
+    fermi = 1.0 / (np.exp((25.0 - x) / (0.1 * 10.0)) + 1.0)
+    expected = fermi * np.exp(-(x + 25.0) * 0.006) * 0.1
+    np.testing.assert_allclose(call(vacuum_excitation, x, 0.006, 25.0, 10.0, 0.1), expected, rtol=1e-12, atol=0.0)
+
+
+def test_build_loss_sums_every_peak_and_the_vacuum_excitation_on_a_grid_from_zero():
+    """损失函数 = 该气体全部高斯峰 + 真空激发，能量损失轴从 0 eV 到 e_max（含端点）。
+    轴的起点错一个步长，散射尾就会整体错位。"""
+    step, e_max = 0.25, 60.0
+    x = np.arange(0.0, e_max + step, step)
+    expected = np.zeros_like(x)
+    for position, sigma, area in UPSTREAM_PEAKS["He"]:
+        expected += area / (sigma * np.sqrt(2 * np.pi)) * np.exp(-0.5 * ((x - position) / sigma) ** 2)
+    exponent, edge, fermi_width, intensity = UPSTREAM_VACUUM["He"]
+    expected += 1.0 / (np.exp((edge - x) / (0.1 * fermi_width)) + 1.0) * np.exp(-(x + edge) * exponent) * intensity
+    np.testing.assert_allclose(call(build_loss, "He", step, e_max), expected, rtol=1e-12, atol=1e-12)
+
+
 def test_scatter_moves_intensity_to_loss_side_and_scales():
     rng = np.random.default_rng(5)
     counts = np.zeros(701)

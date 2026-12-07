@@ -99,9 +99,13 @@ def test_background_completion_keeps_source_after_tab_switch(job_window, existin
         assert win._current_region is b
         assert win._last_analysis is (other if existing else None)
         assert (id(b) in win._analyses) is existing
-        assert win.current_table().rowCount() == (1 if existing else 0)
+        table = call(win.current_table)
+        require(table is not None, "切到另一条谱后应有它的表格")
+        assert table.rowCount() == (1 if existing else 0)
         win._tabs.setCurrentIndex(0)
-        row = call(call(win.current_table).item, 0, 0)
+        table = call(win.current_table)
+        require(table is not None, "切回原谱后应有它的表格：第一个页签也是区域页")
+        row = call(table.item, 0, 0)
         require(row is not None, "分析完成后当前表格应有第一行")
         assert row.text() == "iron"
         assert "_source_region" not in win._analyses[id(a)]

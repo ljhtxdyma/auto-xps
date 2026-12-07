@@ -121,6 +121,7 @@ def test_constructor_overrides_load_real_co_model_and_keep_other_families(
         qapp, tmp_path, monkeypatch, overrides):
     default_model, default_refs = MODEL_FAMILIES["co2p"]
     custom_model, custom_refs = tmp_path / "model", tmp_path / "references"
+    require(default_model.is_dir() and default_refs.is_dir(), "内置模型与参考谱目录应存在")
     shutil.copytree(default_model, custom_model)
     shutil.copytree(default_refs, custom_refs)
     kwargs = {}

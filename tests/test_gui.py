@@ -675,6 +675,7 @@ def test_splash_asset_pixels_and_fallback(qapp, tmp_path, monkeypatch):
     asset = QPixmap(str(splash_mod._SPLASH_PNG)).toImage().convertToFormat(
         QImage.Format_ARGB32
     )
+    require(not asset.isNull(), "品牌图应能从解析出的路径读出")  # 读不出时按断言报出，不是空图取位
     assert bytes(pix.toImage().convertToFormat(QImage.Format_ARGB32).constBits()) == (
         bytes(asset.constBits())
     )

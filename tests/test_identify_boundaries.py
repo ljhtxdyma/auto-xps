@@ -216,6 +216,28 @@ def test_reference_peaks_come_from_a_line_through_the_medians_of_the_end_segment
     assert call(_peaks_of_net, CARBON[:6], np.zeros(6)) == []  # 净谱全零
 
 
+def _net_above_end_medians(be, counts, edge):
+    """按 _reference_peaks 的定义扣线性背景：两端各取 edge 个点，中位数连成直线，净谱最小为 0。"""
+    x0, x1 = float(be[:edge].mean()), float(be[-edge:].mean())
+    y0, y1 = float(np.median(counts[:edge])), float(np.median(counts[-edge:]))
+    slope = (y1 - y0) / (x1 - x0)
+    return np.maximum(counts - (y0 + (be - x0) * slope), 0.)
+
+
+@pytest.mark.parametrize("points, edge, other", [(7, 1, 2), (12, 3, 2)])
+def test_reference_peaks_take_a_quarter_of_the_points_at_each_end_on_short_spectra(points, edge, other):
+    """不足 40 个点的谱两端各取 ⌊点数/4⌋ 个点，至少 1 个：7 个点取 1 个，12 个点取 3 个。
+    背景是弯的（二次），两端取的点数不同，过中位数的直线就不同，参考峰的净高随之不同。"""
+    be = np.arange(points, dtype=float)
+    centre = points // 2
+    counts = 1000. + 100. * be + 10. * be ** 2 + 1000. * np.exp(-((be - centre) / 2.) ** 2)
+    region = call(XPSRegion, "C1s", be, counts)
+    peaks = call(_reference_peaks, region)
+    require(len(peaks) > 0, "短谱中央的峰应是参考峰")
+    assert peaks == call(_peaks_of_net, be, _net_above_end_medians(be, counts, edge))
+    assert peaks != call(_peaks_of_net, be, _net_above_end_medians(be, counts, other))
+
+
 def test_peak_clear_of_the_counting_noise_is_a_charge_reference():
     """净高至少 3 倍计数噪声的峰才靠得住：2.5 倍的不算，3.5 倍的就算（弱峰的峰位照样准到 0.1 eV）。"""
     faint, clear = pattern_c1s((284.8, 2.5 * SIGMA_PATTERN)), pattern_c1s((284.8, 3.5 * SIGMA_PATTERN))

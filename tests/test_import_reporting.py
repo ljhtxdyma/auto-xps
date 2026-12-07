@@ -107,7 +107,9 @@ def test_known_leaf_errors_are_local(tmp_path, monkeypatch, error):
         raise error
     monkeypatch.setitem(importers._EXT_LOADERS, ".vgd", fail)
     result = call(importers.sniff_and_import, tmp_path)
-    assert len(result) == 1 and result.issues[0].message.endswith(str(error))
+    assert len(result) == 1
+    require(result.issues, "读取失败的文件应留下诊断")  # 先断言存在，再取第一条
+    assert result.issues[0].message.endswith(str(error))
 
 
 def test_programmer_error_is_not_reported_as_bad_data(tmp_path, monkeypatch):
@@ -162,6 +164,7 @@ def test_vgx_empty_invalid_and_missing_path(tmp_path):
     path = tmp_path / "empty.vgx"
     path.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1"))
     failure = raises(ImportFailure, importers.sniff_and_import, path)
+    require(failure.report.issues, "全部失败的导入应留下诊断")  # 先断言存在，再取第一条
     assert failure.report.issues[0].code == "vgx_nearby_tree"
     path.write_bytes(b"bad")
     raises(ValueError, importers.sniff_and_import, path, match="Avantage")
@@ -175,7 +178,9 @@ def test_duplicate_real_path_is_skipped_but_distinct_identical_files_retained(tm
     call(importers._import_leaf, result, path, tmp_path, seen)
     call(importers._import_leaf, result, tmp_path / "sub/../C1s.csv", tmp_path, seen)
     call(importers._import_leaf, result, second, tmp_path, seen)
-    assert len(result) == 2 and result.issues[0].code == "duplicate_file"
+    assert len(result) == 2
+    require(result.issues, "重复路径应留下诊断")  # 先断言存在，再取第一条
+    assert result.issues[0].code == "duplicate_file"
     assert call(sample_key, result[0]) != call(sample_key, result[1])
 
 
