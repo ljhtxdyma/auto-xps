@@ -79,9 +79,14 @@ def test_packaging_assets_present(name):
 def test_migration_dist_assets():
     """迁移配套：使用说明 + 一键快捷方式脚本随仓库分发且指向正确目标。"""
     dist_assets = ROOT / "scripts" / "dist_assets"
-    txt = (dist_assets / "使用说明.txt").read_text(encoding="utf-8")
+    raw = (dist_assets / "使用说明.txt").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf"), "使用说明带 UTF-8 BOM，旧版记事本和 Windows PowerShell 才不显示乱码"
+    assert b"\r" not in raw
+    txt = raw.decode("utf-8-sig")
     bat = (dist_assets / "创建桌面快捷方式.bat").read_text(encoding="utf-8")
     assert "AutoXPS.exe" in txt and "迁移" in txt
+    assert txt.splitlines()[0] == "AutoXPS 使用说明"  # 标题不带日期或版本号
+    assert "使用指南" in txt and "F1" in txt, "随程序分发的说明要写出程序内的指南入口"
     assert "AutoXPS.exe" in bat and "Desktop" in bat and "app.ico" in bat
 
 
