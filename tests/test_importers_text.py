@@ -1,4 +1,6 @@
 """两列文本导入器测试。"""
+from operator import getitem
+
 import numpy as np
 import pytest
 
@@ -72,22 +74,25 @@ def _export(path, header, count="1", rows="284.5,1000\n284.4,1100\n284.3,1050\n"
     return path
 
 
-@pytest.mark.parametrize(("header", "count", "expected"), [
-    (["Sample A", "as received", "C1s"], "1", ["Sample A", "as received"]),
-    (["Sample A,", "as received,", "C1s,"], "1,", ["Sample A", "as received"]),
-    (["Sample A,", "as received,", ",", "Sample A,", "as received,", "C1s,"], "1,",
+@pytest.mark.parametrize(("header", "count", "label", "expected"), [
+    (["Sample A", "as received", "C1s"], "1", "C1s", ["Sample A", "as received"]),
+    (["Sample A,", "as received,", "C1s,"], "1,", "C1s", ["Sample A", "as received"]),
+    (["Sample A,", "as received,", ",", "Sample A,", "as received,", "C1s,"], "1,", "C1s",
      ["Sample A", "as received", "Sample A", "as received"]),
-    (["Sample A", "", "C1s"], "1", ["Sample A"]),
-    (["Sample A", "20210501", "C1s"], "1", ["Sample A", "20210501"]),
-    (["# exported by the instrument software", "Sample A", "C1s"], "1", ["Sample A"]),
-], ids=["plain", "trailing-commas", "doubled-header", "empty-comment", "integer-comment", "comment-line"])
-def test_multipak_ascii_export_is_read_with_its_region_label(tmp_path, header, count, expected):
+    (["Sample A", "", "C1s"], "1", "C1s", ["Sample A"]),
+    (["Sample A", "20210501", "C1s"], "1", "C1s", ["Sample A", "20210501"]),
+    # 注释恰好是整数、区域标签是两个词：注释之后跟的是文字，不是数据行，所以它不是列数行。
+    (["Sample A", "1", "C 1s"], "1", "C 1s", ["Sample A", "1"]),
+    (["# exported by the instrument software", "Sample A", "C1s"], "1", "C1s", ["Sample A"]),
+], ids=["plain", "trailing-commas", "doubled-header", "empty-comment", "integer-comment",
+        "integer-comment-then-two-word-label", "comment-line"])
+def test_multipak_ascii_export_is_read_with_its_region_label(tmp_path, header, count, label, expected):
     region = call(read_two_column, _export(tmp_path / "sample_C.csv", header, count))[0]
-    assert region.name == "C1s"
+    assert region.name == label
     assert list(region.be) == pytest.approx([284.3, 284.4, 284.5])
     assert list(region.counts) == pytest.approx([1050, 1100, 1000])
-    assert region.meta["export_header"] == expected
-    assert [warning for warning in region.meta["import_warnings"] if "不含采集参数" in warning]
+    assert call(getitem, region.meta, "export_header") == expected
+    assert [warning for warning in call(getitem, region.meta, "import_warnings") if "不含采集参数" in warning]
 
 
 def test_multipak_ascii_export_with_several_intensities_is_rejected_with_its_count(tmp_path):
