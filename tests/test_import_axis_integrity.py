@@ -224,6 +224,49 @@ def test_vamas_unsupported_or_inconsistent_structure_is_rejected_with_its_reason
     assert f"{path.name} 无法解析为 VAMAS 文件（格式不符：{reason}）" == str(error)
 
 
+@pytest.mark.parametrize(("kind", "reason"), [
+    ("binary", "不是 UTF-8 文本"), ("latin-1", "不是 UTF-8 文本"),
+    ("empty", "文件提前结束或缺少数据块"), ("magic-only", "文件提前结束或缺少数据块"),
+    ("cut-in-header", "文件提前结束或缺少数据块"), ("truncated", "数据块中途结束"),
+    ("not-a-number", "某一行的内容不是规定的数值"), ("not-a-float", "某一行的内容不是规定的数值"),
+])
+def test_vamas_files_broken_before_the_parser_can_say_why_are_explained_in_plain_words(tmp_path, kind, reason):
+    """解析器没来得及给出原因、只剩 Python 报错时（编码、越界、数值转换），用户仍然看得到差在哪里。"""
+    path = _vamas_file(tmp_path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if kind == "binary":
+        path.write_bytes(bytes(range(256)) * 40)
+    elif kind == "latin-1":
+        path.write_bytes(path.read_bytes() + "café\n".encode("latin-1"))
+    elif kind == "empty":
+        path.write_bytes(b"")
+    elif kind == "magic-only":
+        path.write_text(lines[0] + "\n", encoding="utf-8")
+    elif kind == "cut-in-header":
+        path.write_text("\n".join(lines[:len(lines) // 2]) + "\n", encoding="utf-8")
+    elif kind == "truncated":
+        path.write_text("\n".join(lines[:-2]) + "\n", encoding="utf-8")  # 少于声明的数值行数
+    elif kind == "not-a-float":
+        lines[lines.index("eV") + 1] = "abcd"  # 能量起点应为小数
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    else:
+        lines[lines.index("2026")] = "abcd"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    raises(ValueError, read_vamas, path, match=reason)
+
+
+def test_vamas_missing_block_field_is_named_in_the_rejection(tmp_path, monkeypatch):
+    """解析器因缺少数据块字段报 KeyError 时，拒绝原因写出字段名，而不是只剩一对引号。"""
+    from autoxps.core.importers import vamas
+
+    class _Parser:
+        def parse_file(self, path):
+            raise KeyError("experiment_type")
+
+    monkeypatch.setattr(vamas, "VamasParser", _Parser)
+    raises(ValueError, read_vamas, tmp_path / "missing.vms", match="缺少规范要求的数据块字段：'experiment_type'")
+
+
 @pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
 def test_vamas_nonfinite_secondary_variable_cannot_be_silently_discarded(tmp_path, bad):
     path = _vamas_file(tmp_path, columns=2)
