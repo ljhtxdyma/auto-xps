@@ -23,13 +23,13 @@
 | 完整会话 | core/session.py、_session_codec.py、gui/workspace.py | 嵌入谱、结果、来源和显示现场，原子写入；兼容早期来源列表 |
 | 报告与图数据 | report/xlsx.py、gui/main_window.py | 全部已分析区域及化学态候选；PNG、CSV、Excel 共用尺度和校准 |
 | 仿真与训练 | sim/、ml/train.py、cli.py | 开发入口，不是 GUI 中的自动再训练 |
-| NAP 条件评估 | sim/backends/nap.py、cli.py | 给定气体条件的解析估计，不等于已实现实测散射反演校正 |
+| NAP 条件评估 | sim/backends/nap.py、cli.py | 给定气体条件的解析估计（平均自由程、单程散射占比，截面取自 inelasticscattering），不等于已实现实测散射反演校正；附带的损失曲线只取上游高斯带的一部分，只作形状预览，界面分析和训练增强不使用 |
 | 清点与发行 | scripts/audit_workspace.py、build_release.py | 文件清单与指纹；隔离 PATH 的全新冻结候选 |
 
 ## 上游关系
 
 - xpsdeeplearning：参考数据、CNN/仿真方法与内嵌 VAMAS 解析器；内嵌修改及数据来源必须保留 NOTICE。
-- inelasticscattering：借鉴气相散射物理与参数，并独立实现相应计算。
+- inelasticscattering：借鉴气相散射物理与参数，并独立实现相应计算；训练增强用的气体损失峰表、真空激发公式和 NAP 评估的气体截面取自固定提交，来源与 MIT 许可声明保留在[来源声明](../LICENSE-NOTICES.md)。
 - KherveFitting：文件结构和交互参考；当前未复制其 GPL 代码。
 - pynxtools-xps / vgd_reader：借鉴厂商格式结构与元数据，使用固定来源真实样例及独立逐点对照。
 - Igor importtool：DSET 字段 schema 按 LGPL-2.1 明确隔离，源码、NOTICE 与全文许可随包提供。

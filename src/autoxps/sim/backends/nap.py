@@ -1,13 +1,21 @@
 """NAP-XPS（近常压 XPS）气体散射评估。
 
 物理与气体参数摘自 surfaceanalytics/inelasticscattering（MIT，
-https://github.com/surfaceanalytics/inelasticscattering）——该项目即
-为近常压 XPS 的气体散射模拟而写：电子从样品到分析器穿过气体环境，
-与气体分子非弹性碰撞损失动能，在谱上产生散射尾巴与强度衰减。
+https://github.com/surfaceanalytics/inelasticscattering/tree/da549dde788a55084c565bbc5f89ebf9cbae4263）
+的 data/scatterers.json（2026-12-05 逐值核对）——该项目即为近常压 XPS 的气体散射
+模拟而写：电子从样品到分析器穿过气体环境，与气体分子非弹性碰撞损失动能，
+在谱上产生散射尾巴与强度衰减。
 
-- 非弹性截面 σ（nm²，其 scatterers.json）：He 0.0045 / H₂ 0.012 /
-  N₂ 0.0315 / O₂ 0.0295
-- 损失函数高斯分解（位置 eV, 宽 eV, 相对强度）用于前向散射预览
+- 非弹性截面 σ（nm²，文件里的 inelastic_xsect）：He 0.0045 / H₂ 0.012 /
+  N₂ 0.0315 / O₂ 0.0295。平均自由程和散射占比只用这组截面，与上游一致。
+- LOSS_BANDS 只收录该文件里的部分高斯带：He、H₂ 的高斯带全部收录（He 21.09 eV 带的
+  强度这里取 1.0——inelasticscattering 的文件里是 0，xpsdeeplearning 的同名副本里是 1；
+  He 另有一条强度最大的 Lorentz 线、H₂ 另有真空激发分量，均未收录），N₂ 省略
+  14.9~22.0 eV 的 5 条，O₂ 省略 7.0~30.4 eV 的 11 条高斯带，各气体的 Tougaard 分量也
+  未收录。loss_curve 因此只是归一化的形状示意，用于前向散射预览，不是上游完整的
+  损失函数。界面分析不读取本模块；训练增强用的是 loss_functions.py 的完整峰表。
+- loss_curve 把每条带的强度直接当作峰高叠加后再归一化；上游和 loss_functions.py 的高斯是
+  面积归一化的（峰高 = 强度/(σ·√2π)），所以各带的相对峰高与上游不同。
 
 换算（Beer-Lambert，与上游 Algorithm0 一致）：
 - 数密度 n = P/(k_B·T)
