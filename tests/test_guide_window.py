@@ -18,7 +18,27 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-def test_guide_window_shows_the_user_guide_and_follows_relative_links(qapp):
+@pytest.fixture
+def repository(monkeypatch):
+    """指南窗口从应用根目录找文档；测试一律指向本文件所在的目录，那里的文档在源码树、公开克隆和
+    wheel 的验证布局里都在（wheel 安装本身不带文档，此时窗口按“没有随当前安装分发”处理）。"""
+    from autoxps.gui import guide
+
+    monkeypatch.setattr(guide.paths, "app_root", lambda: ROOT)
+
+
+@pytest.fixture
+def message_box(monkeypatch):
+    """文档缺失时主窗口弹模态提示框；离屏测试里换成记录器（记下标题和正文），免得卡在对话框里。"""
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "information",
+                        lambda *args: shown.append(args[1:3]) or QMessageBox.StandardButton.Ok)
+    return shown
+
+
+def test_guide_window_shows_the_user_guide_and_follows_relative_links(qapp, repository):
     from autoxps.gui.guide import GuideWindow
 
     window = call(GuideWindow)
@@ -37,7 +57,7 @@ def test_guide_window_shows_the_user_guide_and_follows_relative_links(qapp):
         call(window.close)
 
 
-def test_external_links_go_to_the_system_browser_and_nothing_else_is_opened(qapp, monkeypatch):
+def test_external_links_go_to_the_system_browser_and_nothing_else_is_opened(qapp, monkeypatch, repository):
     from autoxps.gui import guide
 
     opened = []
@@ -96,28 +116,54 @@ def test_document_absent_from_the_installation_is_reported_by_name(qapp, monkeyp
         call(window.close)
 
 
-def test_help_menu_opens_one_guide_window_and_keeps_it(qapp):
+def _guide_action(win):
     from PySide6.QtGui import QAction
 
+    actions = [action for action in call(win.findChildren, QAction) if call(call(getattr, action, "text")) == "使用指南"]
+    require(len(actions) == 1, "帮助菜单里应有一个“使用指南”")
+    return actions[0]
+
+
+def test_help_menu_opens_one_guide_window_and_keeps_it(qapp, repository, message_box):
     from autoxps.gui.guide import GuideWindow
     from autoxps.gui.main_window import MainWindow
 
     win = call(MainWindow)
     try:
-        actions = [action for action in call(win.findChildren, QAction) if call(call(getattr, action, "text")) == "使用指南"]
-        require(len(actions) == 1, "帮助菜单里应有一个“使用指南”")
-        shortcut = call(call(getattr, actions[0], "shortcut"))
+        action = _guide_action(win)
+        shortcut = call(call(getattr, action, "shortcut"))
         require(call(call(getattr, shortcut, "toString")) == "F1", "使用指南的快捷键应是 F1")
-        call(call(getattr, actions[0], "trigger"))
+        call(call(getattr, action, "trigger"))
         guide = call(win.findChild, GuideWindow)
         require(guide is not None, "点“使用指南”应打开指南窗口")
         require(call(call(getattr, guide, "isVisible")), "指南窗口应显示出来")
         require("一次完整的分析" in call(call(getattr, guide, "toPlainText")), "指南窗口里应是使用指南")
-        call(call(getattr, actions[0], "trigger"))
+        call(call(getattr, action, "trigger"))
         require(call(win.findChild, GuideWindow) is guide, "再次点击应沿用同一个窗口")
         call(call(getattr, guide, "close"))
         require(not call(call(getattr, guide, "isVisible")), "关闭只是隐藏窗口")
-        call(call(getattr, actions[0], "trigger"))
+        call(call(getattr, action, "trigger"))
         require(call(call(getattr, guide, "isVisible")), "再点“使用指南”应重新显示")
+        require(message_box == [], "文档齐全时不应弹出缺失提示")
+    finally:
+        call(win.close)
+
+
+def test_help_menu_names_a_guide_that_is_not_shipped_instead_of_showing_an_empty_window(qapp, monkeypatch, tmp_path,
+                                                                                       message_box):
+    from autoxps.gui import guide
+    from autoxps.gui.guide import GuideWindow
+    from autoxps.gui.main_window import MainWindow
+
+    monkeypatch.setattr(guide.paths, "app_root", lambda: tmp_path)
+    win = call(MainWindow)
+    try:
+        call(call(getattr, _guide_action(win), "trigger"))
+        window = call(win.findChild, GuideWindow)
+        require(window is not None and not call(call(getattr, window, "isVisible")),
+                "文档没有随安装分发时不显示空的指南窗口")
+        require(len(message_box) == 1 and message_box[0][0] == "使用指南", "应弹出一个标题为“使用指南”的提示框")
+        require("没有随当前安装分发" in message_box[0][1] and "docs/public/user-guide.md" in message_box[0][1],
+                "提示框应写明缺的是哪份文档")
     finally:
         call(win.close)
