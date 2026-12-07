@@ -55,7 +55,7 @@ def _property_offsets(data: bytes, start: int, size: int, count: int) -> dict[in
     positions = set()
     table_end = 8 + count * 8
     for index in range(count):
-        key, offset = struct.unpack_from("<II", data, start + 8 + index * 8)
+        key, offset = struct.unpack_from("<II", data, (start + 8) + index * 8)
         if key in offsets or offset in positions or not table_end <= offset <= size - 4:
             raise ValueError("VGD 光源属性目录重复或越界")
         offsets[key] = start + offset

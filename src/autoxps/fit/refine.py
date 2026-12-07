@@ -250,7 +250,7 @@ def _phase_curves(
     sigma = params["sigma_eV"].value
     amp = params["amplitude"].value
     return [
-        (phase_names[i], amp * fractions[i] * _smooth_shift(broaden(refs[i], step, sigma), shift, step))
+        (phase_names[i], (amp * fractions[i]) * _smooth_shift(broaden(refs[i], step, sigma), shift, step))
         for i in range(len(phase_names))
     ]
 
@@ -264,7 +264,7 @@ def _phase_stack(
     model = np.zeros_like(xn)
     for _, curve in phase_curves:
         model += curve
-    return model + params["bg0"].value + params["bg1"].value * xn
+    return (model + params["bg0"].value) + params["bg1"].value * xn
 
 
 def _is_flat(y: np.ndarray) -> bool:
@@ -288,7 +288,7 @@ def _build_params(
     for i in range(n_phases - 1):
         params.add(f"f{i}", value=float(init_fractions[i]), min=0.0, max=1.0)
     names = [f"f{i}" for i in range(n_phases - 1)]
-    params.add("f_last", expr="1 - (" + " + ".join(names) + ")" if names else "1")
+    params.add("f_last", expr=("1 - (" + " + ".join(names)) + ")" if names else "1")
     return params
 
 

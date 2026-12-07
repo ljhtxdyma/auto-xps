@@ -99,12 +99,12 @@ class Assignment:
     @property
     def verdict(self) -> str:
         if self.veto_reasons:
-            return "否决(" + ";".join(self.veto_reasons) + ")"
+            return ("否决(" + ";".join(self.veto_reasons)) + ")"
         label = _confidence_label(self.z_total)
         if not self.evidence_gaps:
             return label
         prefix = label + "；" if label in {"存疑", "不符"} else ""
-        return prefix + "证据不足（需补测或复核：" + ";".join(self.evidence_gaps) + "）"
+        return ((prefix + "证据不足（需补测或复核：") + ";".join(self.evidence_gaps)) + "）"
 
 
 def _confidence_label(z: float) -> str:
@@ -349,9 +349,9 @@ def _score_state(state, ctx: _ScoreContext) -> Assignment | None:
         return None
     z_be = abs(ctx.be_measured - state.be) / max(state.be_sigma or _MIN_SIGMA, _MIN_SIGMA)
     assignment = Assignment(state=state.name, be_ref=state.be, z_be=z_be)
-    missing = _formula_elements(state.name) - ctx.presence - _ALWAYS_ALLOWED
+    missing = (_formula_elements(state.name) - ctx.presence) - _ALWAYS_ALLOWED
     if missing:
-        assignment.evidence_gaps.append("元素 " + "/".join(sorted(missing)) + " 无可用窄扫峰")
+        assignment.evidence_gaps.append(("元素 " + "/".join(sorted(missing))) + " 无可用窄扫峰")
     _apply_auger_scores(state, assignment, ctx)
     _score_cross_checks(state, assignment, ctx)
     if z_be > 3.0 and (assignment.z_alpha is None or assignment.z_alpha > 3.0):

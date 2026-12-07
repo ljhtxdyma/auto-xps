@@ -1269,8 +1269,8 @@ class MainWindow(QMainWindow):
         if len(analyses) > 1 or id_rows:
             out = export_integrated_report(path, analyses, id_rows,
                                            energy_shifts={id(r): self._shift_for(r) for r, _ in analyses})
-            summary = (f"整合报告（{len(analyses)} 个已分析区域"
-                       + (" + 元素归属" if id_rows else "") + "）")
+            summary = ((f"整合报告（{len(analyses)} 个已分析区域"
+                       + (" + 元素归属" if id_rows else "")) + "）")
         else:
             region, result = analyses[0]
             out = export_report(

@@ -151,8 +151,8 @@ class SpectrumCanvas(QWidget):
             return
         size = self._summary_label.sizeHint()
         self._summary_label.move(
-            max(self.width() - size.width() - 14, 4),
-            max(self.height() - size.height() - 54, 4),
+            max((self.width() - size.width()) - 14, 4),
+            max((self.height() - size.height()) - 54, 4),
         )
 
     def resizeEvent(self, event) -> None:  # noqa: N802 —— Qt 命名

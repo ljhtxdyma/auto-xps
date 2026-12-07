@@ -20,12 +20,12 @@ def shirley_background(counts: np.ndarray, step: float, n_iter: int = 12) -> np.
     total_step = max(y_hi - offset, 1e-12)
     s = np.zeros_like(y)
     for _ in range(n_iter):
-        integrand = np.clip(y - offset - s, 0.0, None)
+        integrand = np.clip((y - offset) - s, 0.0, None)
         cumulative = np.concatenate(
             [[0.0], cumulative_trapezoid(integrand, dx=step)]
         )
         area = cumulative[-1]
         if area <= 1e-12:
             break
-        s = total_step * cumulative / area
+        s = (total_step * cumulative) / area
     return offset + s

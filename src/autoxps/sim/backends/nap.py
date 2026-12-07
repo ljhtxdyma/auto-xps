@@ -54,7 +54,7 @@ def gas_number_density_nm3(pressure_mbar: float, temperature_k: float = 300.15) 
     """理想气体数密度（nm⁻³）：n = P/(k_B·T)。"""
     _positive_finite(pressure_mbar, "压强")
     _positive_finite(temperature_k, "温度")
-    factor = _PA_PER_MBAR * _NM3_PER_M3 / _K_B
+    factor = (_PA_PER_MBAR * _NM3_PER_M3) / _K_B
     density = (pressure_mbar / temperature_k) * factor
     _positive_finite(density, "数密度计算结果")
     return density
@@ -68,7 +68,7 @@ def _positive_finite(value, name):
 def imfp_nm(gas: str, pressure_mbar: float, temperature_k: float = 300.15) -> float:
     """非弹性平均自由程 λ = 1/(σ·n)（nm）。"""
     _require_gas(gas)
-    value = 1.0 / gas_number_density_nm3(pressure_mbar, temperature_k) / GAS_XSECT_NM2[gas]
+    value = (1.0 / gas_number_density_nm3(pressure_mbar, temperature_k)) / GAS_XSECT_NM2[gas]
     _positive_finite(value, "平均自由程计算结果")
     return value
 
@@ -80,7 +80,7 @@ def inelastic_scattering_fraction(
     _require_gas(gas)
     _positive_finite(distance_mm, "距离")
     n = gas_number_density_nm3(pressure_mbar, temperature_k)
-    optical_depth = GAS_XSECT_NM2[gas] * n * distance_mm * 1e6
+    optical_depth = ((GAS_XSECT_NM2[gas] * n) * distance_mm) * 1e6
     return -math.expm1(-optical_depth)
 
 

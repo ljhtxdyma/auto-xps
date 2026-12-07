@@ -126,7 +126,7 @@ def _write_diagnostics_sheet(wb, region_results, data_sheets) -> None:
         ws.write_row(row, 0, [region.name, *values, notes, _source_path(region),
                               region.meta.get(SHA256_KEY) or _UNRECORDED,
                               region.meta.get(BYTES_KEY, _UNRECORDED), data_sheets[row - 1]], wrapped)
-        ws.set_row(row, min(409, max(90, 15 * (notes.count("\n") + len(notes) // 50 + 1))))
+        ws.set_row(row, min(409, max(90, 15 * ((notes.count("\n") + len(notes) // 50) + 1))))
     ws.set_column(0, 0, 24)
     ws.set_column(1, 4, 23)
     ws.set_column(5, 5, 110)
