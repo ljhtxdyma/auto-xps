@@ -25,7 +25,7 @@ py -3.12 -m venv .venv
 
 ## 使用与格式范围
 
-“打开”或拖入数据 → 选择样本/区域 → “分析当前”或“分析全部” → 检查曲线、残差及分析说明 → 保存会话或导出报告。
+“打开”或拖入数据 → 选择样本/区域 → “分析当前”或“分析全部” → 检查曲线、残差及分析说明 → 保存会话或导出报告。逐步操作、各列结果的含义和常见问题的排查见[使用指南](docs/public/user-guide.md)。
 
 | 输入 | 当前实现范围 |
 |---|---|
@@ -52,7 +52,7 @@ git config core.hooksPath .githooks
 
 ## 文档与许可
 
-- [文档导航](docs/README.md)、[功能地图](docs/features.md)、[架构与数据合同](docs/architecture.md)
+- [文档导航](docs/README.md)、[使用指南](docs/public/user-guide.md)、[功能地图](docs/features.md)、[架构与数据合同](docs/architecture.md)
 - [精修诊断定义](docs/fit-diagnostics.md)、[导入器维护](docs/importer-maintenance.md)
 - [开源研究、采用决定与路线图](docs/public/open-source.md)
 - [更新记录](CHANGELOG.md)、[安全报告](SECURITY.md)

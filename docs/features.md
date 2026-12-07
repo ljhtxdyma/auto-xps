@@ -13,9 +13,11 @@
 | Kratos Vision DSET | core/importers/kratos_dset*.py | 已验证 major 2 普通谱容器；保留原计数及 TF 元数据，分组待确认；不代表所有岛津型号 |
 | 混合目录与导入诊断 | core/importers/reporting.py、gui/workspace.py | 逐文件导入；成功、失败、跳过和警告明示；旧会话恢复保留诊断与真实来源 |
 | 来源指纹 | core/provenance.py、core/importers/__init__.py、report/xlsx.py | 导入时记录原文件 SHA-256 与字节数；恢复会话时提示同路径文件已被改写；会话和 Excel 保留；不参与样本身份 |
+| 变换链记录 | core/processing.py、gui/workers.py | 每条结果记下解析器名称与标量选项、模型网格、实测窗口、重采样峰高、采样次数和精修设置，界面、Excel 与报告写出同一段说明；恢复会话时逐项核对，不一致拒绝恢复；只描述过程，不参与计算，旧结果不补写 |
 | 参考组分估计 | ml/、fit/ | Co2p/Cu2p/Fe2p；CNN 采样标准差与精修结果分列，不称原子/质量分数 |
+| 可辨识性诊断 | core/identifiability.py | 已发布参考库的秩、条件数、最相似参考对和最弱相系数方向，随分析说明显示；描述性指标，没有通过阈值，不改变模型或分数 |
 | 精修数值诊断 | core/fit_diagnostics.py、core/results.py | 实测窗口 RMSE、相邻残差相关、DW、实际参数边界；描述性信息，不作为化学通过判据；会话和 Excel 保留 |
-| 化学态候选 | identify/、knowledge/textbook.py | 需要未公开的私有知识库；公开源码中入口仍存在，点击会报缺文件。完整资源环境下缺测保留候选、充分反证可否决；规则评分不是概率 |
+| 化学态候选 | identify/、knowledge/textbook.py | 需要未公开的私有知识库；公开源码中入口仍存在，点击会报缺文件。完整资源环境下只对芯能级区域归属，缺测或主峰与计数噪声不可分时保留候选并标证据不足，充分反证可否决；规则评分不是概率 |
 | 样本搜索与状态 | gui/navigation.py | 同名区域按对象身份区分，支持来源搜索与状态提示 |
 | 分析队列 | gui/main_window.py、workers.py | 当前/全部分开，进度与取消可见，上一线程 finished 后推进 |
 | 显示处理 | gui/canvas.py | 平滑、归一、分量、残差与叠加；不改原始数据 |

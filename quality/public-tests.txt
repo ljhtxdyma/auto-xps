@@ -34,4 +34,5 @@ tests/test_sim.py
 tests/test_fraction_basis.py
 tests/test_result_interpretation.py
 tests/test_processing_record.py
+tests/test_user_guide.py
 tests/test_theme.py
