@@ -5,6 +5,7 @@
 | 能力 | 实现 | 当前语义 |
 |---|---|---|
 | CSV/TXT/DAT/ASC | core/importers/text.py | 两列谱，升序结合能，有限非负计数 |
+| PHI MultiPak ASCII 谱图导出 | core/importers/text.py | 按结构识别：文字表头、声明列数的计数行、其后的两列数值行；区域名作谱名；导出不含采集参数，导入时提示强度单位、光源能量和通能未知；报告表格仍拒绝 |
 | KherveFitting JSON | core/importers/kfitting.py | 独立适配；数字样本行与规范轨道支持，歧义分组提示；不导入其拟合代码 |
 | Avantage XLSX/XLSM | core/importers/avantage.py | 已验证单谱 BE/eV 布局，保留 Counts/CPS；拒绝未知轴、坏行和额外通道 |
 | Thermo VGD/VGX | core/importers/vgd.py | VGD 单谱原生数据；VGX 收集同目录树全部 VGD，未解析工程成员引用 |
@@ -27,6 +28,7 @@
 | 仿真与训练 | sim/、ml/train.py、cli.py | 开发入口，不是 GUI 中的自动再训练 |
 | NAP 条件评估 | sim/backends/nap.py、cli.py | 给定气体条件的解析估计（平均自由程、单程散射占比，截面取自 inelasticscattering），不等于已实现实测散射反演校正；附带的损失曲线只取上游高斯带的一部分，只作形状预览，界面分析和训练增强不使用 |
 | 清点与发行 | scripts/audit_workspace.py、build_release.py | 文件清单与指纹；隔离 PATH 的全新冻结候选 |
+| 程序内使用指南 | gui/guide.py、gui/main_window.py | 菜单“帮助 → 使用指南”（F1）在窗口内阅读公开的使用指南和它链接到的文档；冻结发行包随附这些文档，安装里没有文档时提示没有随当前安装分发 |
 
 ## 上游关系
 
