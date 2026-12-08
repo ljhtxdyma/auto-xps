@@ -243,21 +243,55 @@ def test_state_table_whose_title_names_only_the_element_is_filed_under_the_orbit
     assert [s.be for s in call(getitem, tables, "Ge3d")] == [30.0, 31.5]
 
 
-def test_orbital_of_the_title_wins_and_the_first_main_peak_remains_the_last_resort(tmp_path):
-    """标题里有本元素的轨道记号时以标题为准（表头的其他栏会列出别的轨道）；标题和表头都没有记号时才退回第一个主峰；
+def test_binding_energy_column_wins_over_the_title_and_the_first_main_peak_remains_the_last_resort(tmp_path):
+    """每个化学态的结合能取自结合能一栏，所以表按这一栏写的轨道归属，标题与它不一致时也一样（本机知识库里 Eu 的化学态表
+    标题写 Eu4d，结合能一栏却是 Eu3d）。这一栏没写轨道时取标题里的（记号不止一个时取第一个）；两处都没有时才退回第一个主峰；
     连主峰也没有的元素记在 main 下。"""
     path = tmp_path / "book.md"
     path.write_text(
         "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
-        "### Ge3d 化学态\n| 化学态 | Ge2p_3/2 结合能/eV | Ge3d_5/2 结合能/eV |\n| --- | --- | --- |\n"
-        "| 丙 | 900.0 | 30.0 |\n"
+        "### Ge2p 化学态\n| 化学态 | Ge3d_5/2 结合能/eV | 标准偏差/±eV |\n| --- | --- | --- |\n| 丙 | 30.0 | 0.3 |\n"
         "### 表 2 Ge（合成数据）\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 丁 | 29.0 |\n"
-        "## 氪 Kr\n### 化学态\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 戊 | 100.0 |",
+        "### Ge3p、Ge3d 化学态（合成数据）\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 戊 | 29.5 |\n"
+        "### 表 3 Ge（合成数据）\n| 化学态 | 俄歇动能/eV | Ge3p_3/2 结合能/eV |\n| --- | --- | --- |\n| 辛 | 1200.0 | 120.5 |\n"
+        "## 氪 Kr\n### 化学态\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 己 | 100.0 |",
         encoding="utf-8",
     )
     elements = call(parse_textbook, path)
     tables = call(getitem, elements, "Ge").tables
-    assert [s.name for s in call(getitem, tables, "Ge3d")] == ["丙"]
-    assert [s.name for s in call(getitem, tables, "Ge2p")] == ["丁"]
+    assert [s.name for s in call(getitem, tables, "Ge3d")] == ["丙"]  # 结合能一栏是 Ge3d 的那张；它的标题写的是 Ge2p，不按标题归
+    assert [s.name for s in call(getitem, tables, "Ge2p")] == ["丁"]  # 结合能一栏和标题都没有记号：第一个主峰
+    assert [s.name for s in call(getitem, tables, "Ge3p")] == ["戊", "辛"]  # 标题里取第一个记号；结合能一栏不在头两列时同样按它归
+    assert call(getattr, call(getitem, call(getitem, tables, "Ge3d"), 0), "be") == 30.0
+    assert call(getattr, call(getitem, call(getitem, tables, "Ge3p"), 1), "be") == 120.5
     kr_tables = call(getitem, elements, "Kr").tables
-    assert [s.name for s in call(getitem, kr_tables, "main")] == ["戊"]
+    assert [s.name for s in call(getitem, kr_tables, "main")] == ["己"]
+
+
+def test_table_whose_heads_name_no_binding_energy_is_filed_under_the_orbital_of_its_second_column(tmp_path):
+    """表头里没有“结合能”字样时，结合能照旧取自第 2 列，表也按这一栏写的轨道归属（本机知识库里 Ga 的化学态表是这样：
+    标题依次列出 Ga2p、Ga3d、Ga3p，第 2 栏写的是 Ga3d_5/2）。"""
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 镓 Ga\n### 基本信息\n| 元素谱峰 | Ga2p、Ga3d、Ga3p |\n"
+        "### 表 1 Ga2p、Ga3d、Ga3p（合成数据）\n"
+        "| 化学态 | Ga3d_5/2 /eV | Ga2p_3/2 /eV |\n| --- | --- | --- |\n| 庚 | 19.0 | 1117.0 |\n",
+        encoding="utf-8",
+    )
+    gallium = call(getitem, call(parse_textbook, path), "Ga")
+    assert set(gallium.tables) == {"Ga3d"}
+    state = call(getitem, call(getitem, gallium.tables, "Ga3d"), 0)
+    assert call(getattr, state, "name") == "庚" and call(getattr, state, "be") == 19.0
+
+
+def test_state_table_whose_header_lost_a_cell_still_parses(tmp_path):
+    """表头只剩一格（例如转写时丢了一个分隔符）、数据行仍有两列：化学态照常读出，表按标题归，不抛异常。修复前就是这样，修复后保持。"""
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 铜 Cu\n### 基本信息\n| 元素谱峰 | Cu2p |\n"
+        "### Cu2p 化学态\n| 化学态 Cu2p_3/2 结合能/eV |\n| CuO | 933.57 |\n",
+        encoding="utf-8",
+    )
+    copper = call(getitem, call(parse_textbook, path), "Cu")
+    assert [(s.name, s.be) for s in copper.states] == [("CuO", 933.57)]
+    assert set(copper.tables) == {"Cu2p"}

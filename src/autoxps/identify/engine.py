@@ -437,6 +437,11 @@ def _match_orbital(region: XPSRegion, element: ElementKB) -> str:
     for orb in element.tables:
         if orb in token or token.startswith(orb):
             return orb
+    if "main" in element.tables:
+        return "main"
+    named = re.match(r"[A-Z][a-z]?\d[spdf]", token)  # 谱自己的轨道记号（元素符号、壳层数、亚层），从名字开头取
+    if named is not None:
+        return named.group()  # 知识库没有这个轨道的表：保留谱自己的轨道名，不借第一张表的
     return next(iter(element.tables), "main")
 
 

@@ -303,6 +303,43 @@ def test_report_names_the_orbital_of_the_table_header_when_the_title_names_only_
     assert call(engine._has_reference_peak, ge3d, call(getitem, book.elements, "Ge"), 0.0) is True
 
 
+def test_region_whose_orbital_has_no_table_keeps_its_own_orbital_in_the_report(tmp_path):
+    """知识库只有 Ge 3d 的表时，Ge 2p 谱的归属报告标 Ge2p——谱自己的轨道——不借第一张表的轨道名，也没有候选。
+    区域名里认不出轨道的谱仍退回第一张表（既有行为，test_identify_boundaries.py 另有用例）。"""
+    from autoxps.identify import engine
+
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
+        "### 表 1 Ge（合成数据）\n| 化学态 | Ge3d_5/2 结合能/eV | 标准偏差/±eV |\n| --- | --- | --- |\n"
+        "| 甲 | 30.0 | 0.3 |\n| 乙 | 31.5 | 0.3 |\n",
+        encoding="utf-8",
+    )
+    book = call(TextbookKB, call(parse_textbook, path))
+    ge2p = _gaussian_region("Ge 2p", 1217.0, lo=1210, hi=1225)
+    report = call(identify_region, ge2p, book, [ge2p])
+    require(report is not None, "Ge 2p 谱应给出归属报告")
+    assert report.orbital == "Ge2p"
+    assert report.assignments == []
+    assert call(engine._has_reference_peak, ge2p, call(getitem, book.elements, "Ge"), 0.0) is False
+    odd = _gaussian_region("Ge 9z", 1217.0, lo=1210, hi=1225)
+    unnamed = call(identify_region, odd, book, [odd])
+    require(unnamed is not None, "认不出轨道的 Ge 谱也应给出归属报告")
+    assert unnamed.orbital == "Ge3d"
+
+
+def test_region_of_an_element_whose_only_table_is_not_tied_to_an_orbital_still_gets_its_candidates(tmp_path):
+    """元素没有“元素谱峰”一行时，它的化学态表记在 main 下；这个元素的谱仍按这张表给出候选，轨道名沿用 main。"""
+    path = tmp_path / "book.md"
+    path.write_text("## 氪 Kr\n### 化学态\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 甲 | 100.0 |\n", encoding="utf-8")
+    book = call(TextbookKB, call(parse_textbook, path))
+    kr = _gaussian_region("Kr 3d", 100.0, lo=95, hi=105)
+    report = call(identify_region, kr, book, [kr])
+    require(report is not None and report.best is not None, "Kr 3d 谱应按 main 下的那张表给出候选")
+    assert report.orbital == "main"
+    assert report.best.state == "甲"
+
+
 def test_engine_kill_batch_round3(kb):
     """杀灭批第三轮：入围阈值余量、俄歇 σ 回退地板、峰距/窗宽、无峰守卫、前缀回退。"""
     from types import SimpleNamespace

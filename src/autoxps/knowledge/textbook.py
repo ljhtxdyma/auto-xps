@@ -232,16 +232,20 @@ def _apply_sigma(state: ChemicalState, target: str, value: float | None) -> None
         state.param_sigma = value
 
 
+def _own_orbital(text: str, element: ElementKB) -> str | None:
+    """文本里本元素的第一个轨道记号（如 ``Ge3d``）；没有则为 None。"""
+    found = re.findall(rf"{element.symbol}\d[spdf]", text)
+    return found[0] if found else None
+
+
 def _table_orbital(title: str, element: ElementKB, header: list[str]) -> str:
-    """化学态表归属的轨道：标题里本元素的轨道记号；标题只写了元素名时取表头里的（结合能一栏写着轨道）；
-    两处都没有才退回元素的第一个主峰。"""
-    for text in (title, " ".join(header)):
-        for orb in re.findall(r"[A-Z][a-z]?\d[spdf]", text):
-            if re.match(r"[A-Z][a-z]?", orb).group(0) == element.symbol:
-                return orb
-    for orb in element.orbitals:
-        if orb in title:
-            return orb
+    """化学态表归属的轨道。每个化学态的结合能取自结合能一栏，表就按这一栏里本元素的轨道记号归属，标题与它不一致时也以它为准；
+    这一栏没写轨道时取标题里的；两处都没有才退回元素的第一个主峰。"""
+    be_col = _col_of(_classify_columns(header), "be", 1)
+    for text in (header[be_col] if be_col < len(header) else "", title):
+        found = _own_orbital(text, element)
+        if found is not None:
+            return found
     return element.orbitals[0] if element.orbitals else "main"
 
 
