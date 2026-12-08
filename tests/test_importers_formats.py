@@ -314,6 +314,27 @@ def test_phi_spe_rejects_degenerate_region_defs(tmp_path):
     raises(ValueError, read_spe, bad_n, match="区域定义异常")
 
 
+def test_phi_spe_refuses_a_counts_block_cut_short_at_the_end(tmp_path):
+    """计数块按声明的点数从文件尾部截取：计数紧接在头之后时，文件在末尾被截掉一两个 float32 就报
+    计数块长度不符。起点若向前偏移几个字节，缺的部分正好被头尾部的字节补上，截断的文件会被读成
+    完整的谱（开头多出垃圾点）；截掉三个以上时两种写法都拒绝，所以钉的是一和二。"""
+    import numpy as np
+
+    from autoxps.core.importers.phi import read_spe
+
+    n = 11
+    counts = np.linspace(300.0, 900.0, n).astype("<f4")
+    header = (
+        "SOFH\r\nNoSpectralReg: 1\r\n"
+        "SpectralRegDef: 1 1 O1s 6 %d -1 538 528 537 529 0 55 AREA\r\n"
+        "XraySource: Al 1486.6 mono\r\nEOFH\r\n" % n
+    )
+    for missing in (1, 2):
+        truncated = tmp_path / f"cut{missing}.spe"
+        truncated.write_bytes(header.encode() + counts[: n - missing].tobytes())
+        raises(ValueError, read_spe, truncated, match=f"计数块长度 {n - missing} ≠ 点数 {n}")
+
+
 def test_phi_spe_ascending_axis_and_shifted_real(tmp_path):
     """升序能量轴 spe：合成回环 + 真实 Shifted 文件（O1s 峰位物理校验）。"""
     import numpy as np

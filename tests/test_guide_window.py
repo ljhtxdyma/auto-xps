@@ -57,6 +57,26 @@ def test_guide_window_shows_the_user_guide_and_follows_relative_links(qapp, repo
         call(window.close)
 
 
+def _size_of(widget, method):
+    size = call(call(getattr, widget, method))
+    return call(call(getattr, size, "width")), call(call(getattr, size, "height"))
+
+
+def test_guide_window_opens_at_its_default_size_and_never_shrinks_below_the_readable_minimum(qapp):
+    """默认 880×720：首屏放得下使用指南的一整节；最小 520×380：再小正文和表格就读不成句。
+    两项在窗口显示之前就已生效，不依赖屏幕大小。"""
+    from autoxps.gui.guide import GuideWindow
+
+    window = call(GuideWindow)
+    try:
+        require(_size_of(window, "size") == (880, 720), "指南窗口的默认尺寸应是 880×720")
+        require(_size_of(window, "minimumSize") == (520, 380), "指南窗口的最小尺寸应是 520×380")
+        call(window.resize, 200, 100)
+        require(_size_of(window, "size") == (520, 380), "窗口缩小到最小尺寸以下时应停在 520×380")
+    finally:
+        call(window.close)
+
+
 def test_external_links_go_to_the_system_browser_and_nothing_else_is_opened(qapp, monkeypatch, repository):
     from autoxps.gui import guide
 
