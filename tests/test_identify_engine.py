@@ -13,7 +13,7 @@ from autoxps.identify.engine import (
     identify_all,
     identify_region,
 )
-from autoxps.knowledge.textbook import TextbookKB
+from autoxps.knowledge.textbook import TextbookKB, parse_textbook
 from contracts import call, require
 
 DATA = Path(__file__).parent / "data"
@@ -279,6 +279,28 @@ def test_match_orbital_multi_table_element(kb):
     require(rep is not None, "P2s 应给出归属报告")
     assert rep.orbital == "P2s"
     assert rep.best is not None and "PO" in rep.best.state
+
+
+def test_report_names_the_orbital_of_the_table_header_when_the_title_names_only_the_element(tmp_path):
+    """知识库里的化学态表标题只写元素名、表头写着轨道时（本机知识库的 Ge3d 表曾因此被归到 Ge2p）：
+    Ge 3d 谱的归属报告标 Ge3d，Ge 的谱也算“同样本已测芯能级”的峰支持。"""
+    from autoxps.identify import engine
+
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
+        "### 表 1 Ge（合成数据）\n| 化学态 | Ge3d_5/2 结合能/eV | 标准偏差/±eV |\n| --- | --- | --- |\n"
+        "| 甲 | 30.0 | 0.3 |\n| 乙 | 31.5 | 0.3 |\n",
+        encoding="utf-8",
+    )
+    book = call(TextbookKB, call(parse_textbook, path))
+    ge3d = _gaussian_region("Ge 3d", 30.0, lo=25, hi=36)
+    report = call(identify_region, ge3d, book, [ge3d])
+    require(report is not None, "Ge 3d 谱应给出归属报告")
+    assert report.orbital == "Ge3d"
+    require(report.best is not None, "30.0 eV 的峰应对上化学态甲")
+    assert report.best.state == "甲"
+    assert call(engine._has_reference_peak, ge3d, call(getitem, book.elements, "Ge"), 0.0) is True
 
 
 def test_engine_kill_batch_round3(kb):

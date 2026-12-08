@@ -232,10 +232,13 @@ def _apply_sigma(state: ChemicalState, target: str, value: float | None) -> None
         state.param_sigma = value
 
 
-def _table_orbital(title: str, element: ElementKB) -> str:
-    for orb in re.findall(r"[A-Z][a-z]?\d[spdf]", title):
-        if re.match(r"[A-Z][a-z]?", orb).group(0) == element.symbol:
-            return orb
+def _table_orbital(title: str, element: ElementKB, header: list[str]) -> str:
+    """化学态表归属的轨道：标题里本元素的轨道记号；标题只写了元素名时取表头里的（结合能一栏写着轨道）；
+    两处都没有才退回元素的第一个主峰。"""
+    for text in (title, " ".join(header)):
+        for orb in re.findall(r"[A-Z][a-z]?\d[spdf]", text):
+            if re.match(r"[A-Z][a-z]?", orb).group(0) == element.symbol:
+                return orb
     for orb in element.orbitals:
         if orb in title:
             return orb
@@ -259,7 +262,7 @@ def _apply_element_table(title: str, rows: list[list[str]], element: ElementKB) 
     if "基本信息" in title:
         _parse_basic_table(rows, element)
     elif rows:
-        _parse_state_table(rows[1:], rows[0], element, _table_orbital(title, element))
+        _parse_state_table(rows[1:], rows[0], element, _table_orbital(title, element, rows[0]))
 
 
 def parse_textbook(path: str | Path = DEFAULT_KB) -> dict[str, ElementKB]:

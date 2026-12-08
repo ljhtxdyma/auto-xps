@@ -225,3 +225,39 @@ def test_parser_retains_state_table_without_basic_info(tmp_path):
     copper = call(getitem, call(parse_textbook, path), "Cu")
     assert copper.main_peaks == ""
     assert call(getattr, call(getitem, call(getitem, copper.tables, "Cu2p"), 0), "name") == "CuO"
+
+
+def test_state_table_whose_title_names_only_the_element_is_filed_under_the_orbital_of_its_header(tmp_path):
+    """标题只写了元素名、表头的第一列结合能写着轨道：表归到表头里的轨道，不退回元素的第一个主峰。
+    否则主峰不止一个的元素会归错——本机知识库里 Ge 的化学态表（Ge3d）会被归到 Ge2p。表里后面的 Ge2p 栏不决定归属。"""
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
+        "### 表 1 Ge（合成数据）\n"
+        "| 化学态 | Ge3d_5/2 结合能/eV | 标准偏差/±eV | Ge2p_3/2 结合能/eV |\n| --- | --- | --- | --- |\n"
+        "| 甲 | 30.0 | 0.3 | 900.0 |\n| 乙 | 31.5 | 0.3 | 901.5 |\n",
+        encoding="utf-8",
+    )
+    tables = call(getitem, call(parse_textbook, path), "Ge").tables
+    assert set(tables) == {"Ge3d"}
+    assert [s.be for s in call(getitem, tables, "Ge3d")] == [30.0, 31.5]
+
+
+def test_orbital_of_the_title_wins_and_the_first_main_peak_remains_the_last_resort(tmp_path):
+    """标题里有本元素的轨道记号时以标题为准（表头的其他栏会列出别的轨道）；标题和表头都没有记号时才退回第一个主峰；
+    连主峰也没有的元素记在 main 下。"""
+    path = tmp_path / "book.md"
+    path.write_text(
+        "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
+        "### Ge3d 化学态\n| 化学态 | Ge2p_3/2 结合能/eV | Ge3d_5/2 结合能/eV |\n| --- | --- | --- |\n"
+        "| 丙 | 900.0 | 30.0 |\n"
+        "### 表 2 Ge（合成数据）\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 丁 | 29.0 |\n"
+        "## 氪 Kr\n### 化学态\n| 化学态 | 结合能/eV |\n| --- | --- |\n| 戊 | 100.0 |",
+        encoding="utf-8",
+    )
+    elements = call(parse_textbook, path)
+    tables = call(getitem, elements, "Ge").tables
+    assert [s.name for s in call(getitem, tables, "Ge3d")] == ["丙"]
+    assert [s.name for s in call(getitem, tables, "Ge2p")] == ["丁"]
+    kr_tables = call(getitem, elements, "Kr").tables
+    assert [s.name for s in call(getitem, kr_tables, "main")] == ["戊"]
