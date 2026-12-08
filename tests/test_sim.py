@@ -487,3 +487,18 @@ def test_augmentation_adds_the_linear_background_and_clips_negative_values_at_ze
     total = np.maximum(counts + background, 0.0)
     assert (total == 0).sum() > 100 and ((total > 0) & (total < 1)).sum() > 100
     np.testing.assert_allclose(out, total / total.max(), rtol=1e-12, atol=0.0)
+
+
+def test_augmentation_config_rejects_a_scatter_probability_above_one_and_ranges_whose_bounds_do_not_increase():
+    """`AugmentConfig` 的两条校验各自要有本该被它拒绝的输入：散射概率必须在 [0, 1] 里，上界也要验——只验下界的话，
+    把上界放宽的变异体查不出来；漂移、半高宽、信噪比、散射概率范围、Tougaard 的 B 这五个范围必须下限小于上限，
+    上下限相等也不行。边界上的值（概率取 0 和 1）照常接受，报出的是哪一条错误信息也核对。"""
+    from autoxps.sim import augment
+
+    for value in (-0.5, 1.5):
+        raises(ValueError, augment.AugmentConfig, scatter_prob=value, match=r"scatter_prob 需在 \[0,1\]")
+    for name in ("shift_eV", "fwhm_eV", "snr", "scatter_p", "tougaard_b"):
+        raises(ValueError, augment.AugmentConfig, **{name: (2.0, 1.0)}, match=f"{name} 需要 lo < hi")
+        raises(ValueError, augment.AugmentConfig, **{name: (1.0, 1.0)}, match=f"{name} 需要 lo < hi")
+    call(augment.AugmentConfig, scatter_prob=0.0)
+    call(augment.AugmentConfig, scatter_prob=1.0)
