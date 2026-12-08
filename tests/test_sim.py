@@ -469,3 +469,21 @@ def test_augmentation_adds_the_tougaard_background_to_the_counts(monkeypatch):
     out = call(augment.augment_random, counts, STEP, np.random.default_rng(0), cfg)
     total = counts + background
     np.testing.assert_allclose(out, total / total.max(), rtol=1e-12, atol=0.0)
+
+
+def test_augmentation_adds_the_linear_background_and_clips_negative_values_at_zero(monkeypatch):
+    """线性背景也是加到谱上；斜率为负时它会把谱的一端压到零以下，背景这一步把负值截到 0——下限是 0 而不是 1，
+    0 到 1 之间的值原样保留。只保留线性背景这一步（其余可选步骤的概率为 0、不漂移不展宽、不加噪）时，
+    结果等于（谱 + 线性背景）在 0 处截断后按最大值归一。背景函数换成一条从 -2 升到 0 的直线。"""
+    from autoxps.sim import augment
+
+    background = np.linspace(-2.0, 0.0, 701)
+    monkeypatch.setattr(augment, "add_linear_background", lambda out, slope, offset: out + background)
+    monkeypatch.setattr(augment, "add_poisson_noise", lambda out, snr, rng: out)
+    cfg = augment.AugmentConfig(window_prob=0.0, shift_eV=(-1e-9, 1e-9), fwhm_eV=(0.05, 0.05 + 1e-7),
+                                scatter_prob=0.0, tougaard_prob=0.0, linear_prob=1.0)
+    counts = np.linspace(1.0, 2.0, 701)
+    out = call(augment.augment_random, counts, STEP, np.random.default_rng(0), cfg)
+    total = np.maximum(counts + background, 0.0)
+    assert (total == 0).sum() > 100 and ((total > 0) & (total < 1)).sum() > 100
+    np.testing.assert_allclose(out, total / total.max(), rtol=1e-12, atol=0.0)
