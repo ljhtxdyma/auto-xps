@@ -20,6 +20,7 @@ tests/test_mutation_isolation.py
 tests/test_publication_guard.py
 tests/test_identifiability.py
 tests/test_textbook_entry_feedback.py
+tests/test_textbook_tables.py
 tests/test_contracts.py
 tests/test_provenance.py
 tests/test_session_boundaries.py

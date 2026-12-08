@@ -229,7 +229,8 @@ def test_parser_retains_state_table_without_basic_info(tmp_path):
 
 def test_state_table_whose_title_names_only_the_element_is_filed_under_the_orbital_of_its_header(tmp_path):
     """标题只写了元素名、表头的第一列结合能写着轨道：表归到表头里的轨道，不退回元素的第一个主峰。
-    否则主峰不止一个的元素会归错——本机知识库里 Ge 的化学态表（Ge3d）会被归到 Ge2p。表里后面的 Ge2p 栏不决定归属。"""
+    否则主峰不止一个的元素会归错——本机知识库里 Ge 的化学态表（Ge3d）会被归到 Ge2p。
+    表里后面的 Ge2p 栏不决定这张表的归属，它自己另成一张 Ge2p 表。"""
     path = tmp_path / "book.md"
     path.write_text(
         "## 锗 Ge\n### 基本信息\n| 元素谱峰 | Ge2p、Ge3d、Ge3p |\n"
@@ -239,8 +240,9 @@ def test_state_table_whose_title_names_only_the_element_is_filed_under_the_orbit
         encoding="utf-8",
     )
     tables = call(getitem, call(parse_textbook, path), "Ge").tables
-    assert set(tables) == {"Ge3d"}
+    assert set(tables) == {"Ge3d", "Ge2p"}
     assert [s.be for s in call(getitem, tables, "Ge3d")] == [30.0, 31.5]
+    assert [s.be for s in call(getitem, tables, "Ge2p")] == [900.0, 901.5]
 
 
 def test_binding_energy_column_wins_over_the_title_and_the_first_main_peak_remains_the_last_resort(tmp_path):
@@ -270,7 +272,7 @@ def test_binding_energy_column_wins_over_the_title_and_the_first_main_peak_remai
 
 def test_table_whose_heads_name_no_binding_energy_is_filed_under_the_orbital_of_its_second_column(tmp_path):
     """表头里没有“结合能”字样时，结合能照旧取自第 2 列，表也按这一栏写的轨道归属（本机知识库里 Ga 的化学态表是这样：
-    标题依次列出 Ga2p、Ga3d、Ga3p，第 2 栏写的是 Ga3d_5/2）。"""
+    标题依次列出 Ga2p、Ga3d、Ga3p，第 2 栏写的是 Ga3d_5/2）。后面的栏同样按各自写的轨道另成一张表。"""
     path = tmp_path / "book.md"
     path.write_text(
         "## 镓 Ga\n### 基本信息\n| 元素谱峰 | Ga2p、Ga3d、Ga3p |\n"
@@ -279,9 +281,10 @@ def test_table_whose_heads_name_no_binding_energy_is_filed_under_the_orbital_of_
         encoding="utf-8",
     )
     gallium = call(getitem, call(parse_textbook, path), "Ga")
-    assert set(gallium.tables) == {"Ga3d"}
+    assert set(gallium.tables) == {"Ga3d", "Ga2p"}
     state = call(getitem, call(getitem, gallium.tables, "Ga3d"), 0)
     assert call(getattr, state, "name") == "庚" and call(getattr, state, "be") == 19.0
+    assert [s.be for s in call(getitem, gallium.tables, "Ga2p")] == [1117.0]
 
 
 def test_state_table_whose_header_lost_a_cell_still_parses(tmp_path):
