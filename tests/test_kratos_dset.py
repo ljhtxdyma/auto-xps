@@ -12,7 +12,7 @@ import pytest
 from autoxps.core.context import orbital_name, sample_key
 from autoxps.core.importers import sniff_and_import
 from autoxps.core.importers.kratos_dset import _source, read_dset
-from autoxps.core.importers.kratos_dset_binary import Cursor, parse_dset
+from autoxps.core.importers.kratos_dset_binary import Cursor, _field, parse_dset
 from autoxps.core.importers.kratos_dset_schema import FIELDS
 from autoxps.core.session import read_workspace, save_workspace
 from contracts import call, raises
@@ -219,6 +219,12 @@ def test_unknown_duplicate_and_wrong_scope_fields(tmp_path, identifier, value, m
     raises(ValueError, read_dset, changed(tmp_path, [(location(identifier), ">I", value)]), match=message)
 
 
+def test_field_reader_refuses_the_nested_object_type_by_itself():
+    """对象遍历把 5587（嵌套对象）直接交给传输函数分支，文件层面走不到字段读取器里的这条规则；
+    读取器自己拿到它时必须拒绝，不能把类型码 0 当数据格式去读。"""
+    raises(ValueError, _field, Cursor(struct.pack(">II", 5587, 12), 4, 8), {}, 5587, "root", match="嵌套对象")
+
+
 @pytest.mark.parametrize("identifier", [5, 12, 3013, 5615])
 def test_oversized_string_or_numeric_arrays(tmp_path, identifier):
     raises(ValueError, read_dset, changed(tmp_path, [(location(identifier)+4, ">I", 0xFFFFFFFF)]), match="越界")
@@ -271,6 +277,15 @@ def test_empty_spectrum_file_rejected(tmp_path):
     struct.pack_into(">I", data, 20, 1)
     data[1040+28:2832] = bytes(2832-1040-28)
     raises(ValueError, read_dset, changed(tmp_path, raw=data), match="没有")
+
+
+def test_block_with_only_its_end_marker_is_the_shortest_valid_object():
+    """对象块长度的下限 20 是 16 字节块头加 8 字节结束标记：只剩结束标记的对象合法，没有字段。"""
+    base, end = MANIFEST["objects"][0]["offset"], MANIFEST["objects"][0]["end"]
+    data = remove_bytes(SOURCE.read_bytes(), base + 16, end - base - 16 - 8, 1)
+    assert struct.unpack_from(">I", data, base)[0] == 20
+    objects = call(getitem, call(parse_dset, data), 1)
+    assert call(getitem, objects, 0).fields == {}
 
 
 def test_raw_decoder_preserves_known_field_scope():
