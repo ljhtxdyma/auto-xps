@@ -144,7 +144,7 @@ def test_single_native_api_and_missing_photon_energy(tmp_path):
 
 @pytest.mark.parametrize("offset,value,message", [
     (0, 2, "全局头"), (4, 0, "全局头"), (12, 4, "全局头"),
-    (8, 1, "descriptor"), (4, 100000, "descriptor"),
+    (8, 1, "descriptor"), (4, 100000, "descriptor"), (4, 100_001, "trace 数量"),
     (16 + 20, 0, "帧数"), (16 + 24, 0, "帧数"),
     (16 + 20, 50_000_001, "帧数"), (16 + 76, 1, "字节数"),
     (16 + 80, 4, "偏移"), (16 + 80, 100000, "截断"),
@@ -178,9 +178,10 @@ def test_rejects_overlapping_trace_ranges_and_truncated_binary(tmp_path):
     ("SPECTRUM", "IMAGE", "FileType"), ("Technique: XPS", "Technique: AES", "Technique"),
     ("NoSpectralReg: 2", "NoSpectralReg: 1", "数量"),
     ("NoSpectralReg: 2", "NoSpectralReg: x", "正整数"),
-    ("NoSpectralReg: 2", "NoSpectralReg: 0", "范围"),
+    ("NoSpectralReg: 2", "NoSpectralReg: 0", "范围"), ("NoSpectralReg: 2", "NoSpectralReg: 4097", "范围"),
     ("NoSpectralReg: 2", "NoSpectralReg: 2\nNoSpectralReg: 2", "重复"),
-    ("NoSpatialArea: 1", "NoSpatialArea: 2", "SpatialAreaDef"),
+    ("NoSpatialArea: 1", "NoSpatialArea: 2", "SpatialAreaDef"), ("NoSpatialArea: 1", "NoSpatialArea: 4097", "范围"),
+    ("SpatialAreaDef: 1 1 1 (0 0 0)", "SpatialAreaDef: 10000001 1 1 (0 0 0)", "范围"),
     ("XraySource: Al 1486.6 mono", "XraySource: Al", "不完整"),
     ("1486.6", "nan", "有限正值"),
     ("6 3 -1 282 280", "6 3 -1 282 282", "能量轴"),

@@ -246,11 +246,15 @@ def test_vgd_negative_step_keeps_counts_paired(tmp_path):
     np.testing.assert_array_equal(call(vgd.read_vgd_file, path).counts, raw)
 
 
-@pytest.mark.parametrize("offset,kind,value", [(26,"<i",450), (26,"<i",0), (30,"<d",np.nan), (30,"<d",0.),
-                                               (30,"<d",-5.), (38,"<d",0.), (38,"<d",np.inf)])
-def test_vgd_invalid_axis_values_are_rejected(tmp_path, offset, kind, value):
+@pytest.mark.parametrize("offset,kind,value,message", [
+    (26,"<i",450,"不一致"), (26,"<i",0,"数值异常"),
+    (30,"<d",np.nan,"数值异常"), (30,"<d",0.,"数值异常"), (30,"<d",-5.,"数值异常"), (30,"<d",2000.,"数值异常"),
+    (38,"<d",0.,"数值异常"), (38,"<d",np.inf,"数值异常"), (38,"<d",10.,"数值异常"),
+])
+def test_vgd_invalid_axis_values_are_rejected(tmp_path, offset, kind, value, message):
+    """点数与数据不符由另一条规则报出；数值范围这一条规则的两个上限（起始动能 2000 eV、步长 10 eV）本身就拒绝。"""
     path = _modified_vgd(tmp_path, "VGSpaceAxes", lambda data: struct.pack_into(kind, data, offset, value))
-    raises(ValueError, vgd.read_vgd_file, path, match="点数|数值异常")
+    raises(ValueError, vgd.read_vgd_file, path, match=message)
 
 
 @pytest.mark.parametrize("change", ["byteorder", "format", "sets", "offset", "size", "count", "duplicate", "outside", "type", "truncated-value"])
