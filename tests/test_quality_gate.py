@@ -348,6 +348,19 @@ def test_mutation_subset_script_retries_a_timed_out_baseline(subset, tmp_path, m
     assert len(engine.submitted) == 2
 
 
+def test_mutation_subset_script_names_the_tests_that_killed_the_baseline(subset, tmp_path, capsys, monkeypatch):
+    """基线自己被测试的断言判死（错误列表是空的）：失败行列出失败的用例，不再只有“基线: []”；
+    这不是超时，只跑这一轮，不重跑。"""
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert "[FAIL] 基线: ['tests/test_value.py::test_value']" in output
+    assert "[重跑" not in output and "MUTATION_SUBSET: FAIL" in output
+    assert len(engine.submitted) == 1
+
+
 def test_mutation_subset_script_does_not_retry_other_infrastructure_errors(
         subset, tmp_path, capsys, monkeypatch):
     """泄漏之类的错误一次即判失败；重跑命令时沿用已有的结论，但不重试它。"""

@@ -92,3 +92,9 @@ def test_reference_grid_steps_must_be_uniform(deviation, accepted):
         assert call(ReferenceLibrary, pair).grid is pair["A"].be  # 库网格取第一条参考谱
     else:
         raises(ValueError, ReferenceLibrary, pair, match="等步长")
+
+
+def test_two_point_reference_grid_is_uniform_by_definition():
+    """只有两个能量点的参考谱只有一个步长，等步长检查必然通过；库网格就是这两个点。"""
+    pair = {"A": reference([780., 790.]), "B": reference([780., 790.])}
+    np.testing.assert_array_equal(call(ReferenceLibrary, pair).grid, [780., 790.])

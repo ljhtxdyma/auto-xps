@@ -17,7 +17,8 @@
 它们共用这个文件，各自的结论不会互相覆盖。
 引擎按墙钟时间给每个子进程 300 秒，电脑睡眠、合盖待机或机器被别的任务占满时，正在跑
 的个体会超时；这种超时最多重跑 RETRIES 次。其余基础设施错误（泄漏的线程、快照外的
-导入、子进程崩溃）与存活体一样只看一次就判失败。Ctrl+C 可随时中断，已得出的结论保留。
+导入、子进程崩溃）与存活体一样只看一次就判失败。基线没有通过时失败行写出引擎给出的错误，
+基线被测试的断言判死时写出失败的用例。Ctrl+C 可随时中断，已得出的结论保留。
 """
 from __future__ import annotations
 
@@ -139,6 +140,12 @@ def timed_out(outcome: dict) -> bool:
     return any(error.startswith("Timed out after") for error in outcome.get("errors", []))
 
 
+def failure_detail(outcome: dict) -> list:
+    """失败行里的证据：引擎给出的错误。基线被测试的断言判死时错误列表是空的（2026-12-08 一次
+    基线失败只留下“基线: []”，事后查不出是哪条用例），这时是失败的用例。"""
+    return list(outcome.get("errors", [])) or list(outcome.get("assertion_failures", []))
+
+
 def pass_once(engine, cfg, files, pending, mark, decided) -> dict:
     """把还没有结论的个体交给引擎跑一轮（引擎自己先跑一遍基线）。"""
     texts = {relative: (ROOT / relative).read_text(encoding="utf-8") for _, relative, _, _ in pending}
@@ -198,7 +205,7 @@ def run(engine, cfg, files, mutants) -> int:
             target, outcome, description = problem
             retries[target] = retries.get(target, 0) + 1
             if not timed_out(outcome) or retries[target] > RETRIES:
-                failures.append(f"{description}: {outcome.get('errors', [])}")
+                failures.append(f"{description}: {failure_detail(outcome)}")
                 break
             print(f"  [重跑 {retries[target]}/{RETRIES}] {description} 超时（电脑睡眠或被占用），重跑这一个")
     except KeyboardInterrupt:
