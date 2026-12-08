@@ -323,3 +323,19 @@ def test_refine_reports_zero_r_squared_when_the_measured_window_has_no_variance(
     require(result is not None, "混叠谱应完成精修")
     assert result.r_squared == 0.0
     assert np.isfinite(result.fractions).all() and abs(result.fractions.sum() - 1.0) < 1e-6
+
+
+def test_r_squared_is_the_ratio_of_the_sums_even_when_the_window_variance_is_below_one(library):
+    """峰高只占最大计数三成的弱峰谱（恒定本底占七成）：归一后窗口内的总平方和不足 1。R² 仍由两个平方和相除得到，
+    不因总平方和不足 1 而记成 0——记 0 的条件只有总平方和为 0。这样的谱目前拟合得并不好（本底参数的上限是 0.4，
+    表示不了这么高的恒定本底），R² 因而是负的；这里核对的是 R² 的算法，不是拟合的好坏。"""
+    grid = library.grid
+    y = 0.7 + 0.3 * mixture(library, (0.2, 0.5, 0.3))
+    region = call(XPSRegion, name="weak peak", be=grid, counts=y * 20000.0)
+    result = call(refine, region, library)
+    require(result is not None, "弱峰合成谱应完成精修")
+    observed = region.resample_onto(grid).counts / result.normalization_peak
+    total = float(np.sum((observed - observed.mean()) ** 2))
+    assert 0.0 < total < 1.0  # 前提：有起伏，但总平方和不足 1
+    residual = result.model_curve - observed
+    assert result.r_squared == pytest.approx(1.0 - float(np.sum(residual ** 2)) / total, abs=1e-9)
