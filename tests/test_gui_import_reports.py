@@ -219,3 +219,25 @@ def test_legacy_internal_error_aborts_before_replacing_existing_workspace(window
     assert "[内部错误]" in window.statusBar().currentMessage()
     assert "RuntimeError: defect" in window._log.toPlainText()
     assert "Traceback" in window._log.toPlainText()
+
+
+def test_uncaught_exception_puts_its_whole_traceback_in_the_processing_record(window,
+                                                                             preserved_entry_globals):
+    """没被界面动作捕获的异常走全局异常钩子：窗口版没有控制台，处理记录是使用者能拿到的全部报错信息。"""
+    import sys
+    import weakref
+
+    from autoxps import __main__ as entry
+
+    entry._WINDOW_REF = weakref.ref(window)
+    call(entry._install_excepthook)
+    try:
+        _raise(ValueError("uncaught"))
+    except ValueError as exc:
+        sys.excepthook(type(exc), exc, exc.__traceback__)
+    assert "[内部错误] ValueError: uncaught" in window.statusBar().currentMessage()
+    log = window._log.toPlainText()
+    record = log[log.rindex("[内部错误] ValueError: uncaught"):]
+    assert "Traceback (most recent call last)" in record
+    assert ", in _raise" in record and "raise exc" in record
+    assert record.rstrip().endswith("ValueError: uncaught")
