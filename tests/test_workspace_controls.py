@@ -3,6 +3,8 @@ from operator import getitem
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
@@ -109,6 +111,23 @@ def test_background_result_preserves_log_context(window):
     call(window._on_analysis_done, {"phases": ["A"], "fractions": np.array([1.]), "std": np.array([.1])})
     assert "处理记录" in window._result_note.text()
     assert window._section_buttons["log"].isChecked()
+
+
+def test_processing_record_takes_the_keyboard_focus_so_select_all_reaches_it(window):
+    app = QApplication.instance()
+    window.show()
+    app.processEvents()
+    call(window._log_line, "probe line one")
+    call(window._log_line, "probe line two")
+    button = call(getitem, window._section_buttons, "log")
+    button.setFocus()  # 点过按钮之后键盘焦点留在按钮上
+    QTest.mouseClick(button, Qt.LeftButton)
+    app.processEvents()
+    require(window.focusWidget() is window._log,
+            "按“处理记录”后键盘焦点应在处理记录上；留在按钮上时 Ctrl+A、Ctrl+C 复制不到任何内容")
+    QTest.keyClick(window.focusWidget(), Qt.Key_A, Qt.ControlModifier)
+    selected = window._log.textCursor().selectedText().replace("\u2029", "\n")
+    assert selected == window._log.toPlainText() and "probe line two" in selected
 
 
 def test_export_cancel_and_failure_preserve_result(window, monkeypatch, tmp_path):

@@ -444,6 +444,8 @@ class MainWindow(QMainWindow):
             self._focus_identify_tab()
         elif section == "log":
             self._tabs.setCurrentIndex(self._tabs.count() - 1)
+            # 键盘焦点跟着进入处理记录：焦点留在按钮上时，Ctrl+A、Ctrl+C 复制不到任何内容
+            self._log.setFocus(Qt.OtherFocusReason)
         elif self._current_region is not None:
             index = next(i for i, region in enumerate(self._regions) if region is self._current_region)
             self._select_region(index)
