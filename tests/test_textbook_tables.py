@@ -214,6 +214,21 @@ def test_a_binding_energy_column_before_the_state_column_takes_the_first_state_c
     assert read(call(getitem, parsed, "Xx2p")) == [("甲", 900.0, None), ("乙", 901.0, None)]
 
 
+def test_a_table_whose_header_names_no_binding_energy_is_filed_by_its_title_and_never_by_a_later_column(tmp_path):
+    """表头里没有任何一栏被认作结合能栏（既没有“结合能”字样，也没有“轨道记号 /eV”的栏名）时，结合能照旧取自第 2 栏；
+    表按标题里的记号归，标题没有记号时退回元素的第一个主峰。后面栏里出现的轨道记号不作数。"""
+    parsed = call(tables, tmp_path, (
+        "### 基本信息\n| 元素谱峰 | Xx2p、Xx3d、Xx3p |\n"
+        "### Xx3d 化学态（合成数据）\n"
+        "| 化学态 | 能量 (eV) | 参见 Xx3p |\n| --- | --- | --- |\n| 甲 | 30.0 | x |\n"
+        "### 表 2 Xx（合成数据）\n"
+        "| 化学态 | 能量 (eV) | 参见 Xx3p |\n| --- | --- | --- |\n| 乙 | 900.0 | x |\n"
+    ))
+    assert set(parsed) == {"Xx3d", "Xx2p"}
+    assert read(call(getitem, parsed, "Xx3d")) == [("甲", 30.0, None)]  # 标题里的记号
+    assert read(call(getitem, parsed, "Xx2p")) == [("乙", 900.0, None)]  # 标题没有记号：第一个主峰
+
+
 def test_a_region_is_scored_against_the_table_of_its_own_orbital(tmp_path):
     """几个轨道并排的表：Xx2p 谱按 Xx2p 那一栏的参考值打分。"""
     path = tmp_path / "book.md"

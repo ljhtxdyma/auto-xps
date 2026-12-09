@@ -279,10 +279,6 @@ def _parse_state_table(
                 states.append(_state_from_row(cells, header, layout, group, state_cell, be_val))
 
 
-def _col_of(roles: dict[int, str], role: str, default: int) -> int:
-    return next((i for i, r in roles.items() if r == role), default)
-
-
 def _attach_cross_row(state_cell: str, states: list[ChemicalState]) -> None:
     """交叉峰注释行：``O1s@Li_2O=(528.5±0.5)eV`` 归属到上一状态。"""
     for m in _CROSS_RE.finditer(state_cell):
@@ -353,14 +349,13 @@ def _own_orbital(text: str, element: ElementKB) -> str | None:
     return found[0] if found else None
 
 
-def _table_orbital(title: str, element: ElementKB, header: list[str]) -> str:
-    """化学态表归属的轨道。每个化学态的结合能取自结合能一栏，表就按这一栏里本元素的轨道记号归属，标题与它不一致时也以它为准；
-    这一栏没写轨道时取标题里的；两处都没有才退回元素的第一个主峰。"""
-    be_col = _col_of(_classify_columns(header), "be", 1)
-    for text in (header[be_col] if be_col < len(header) else "", title):
-        found = _own_orbital(text, element)
-        if found is not None:
-            return found
+def _table_orbital(title: str, element: ElementKB) -> str:
+    """表归属的轨道，只在第一栏结合能的栏名里没有本元素的轨道记号时用到（栏名里有记号的栏各自按它归属，
+    见 ``_column_groups``）：标题里本元素的第一个轨道记号，没有时退回元素的第一个主峰。
+    这里不看表头：没有结合能栏的表照旧从第 2 栏读结合能，这一栏没有记号，表就按标题归，后面的栏不作数。"""
+    found = _own_orbital(title, element)
+    if found is not None:
+        return found
     return element.orbitals[0] if element.orbitals else "main"
 
 
@@ -381,7 +376,7 @@ def _apply_element_table(title: str, rows: list[list[str]], element: ElementKB) 
     if "基本信息" in title:
         _parse_basic_table(rows, element)
     elif rows:
-        _parse_state_table(rows[1:], rows[0], element, _table_orbital(title, element, rows[0]))
+        _parse_state_table(rows[1:], rows[0], element, _table_orbital(title, element))
 
 
 def parse_textbook(path: str | Path = DEFAULT_KB) -> dict[str, ElementKB]:
