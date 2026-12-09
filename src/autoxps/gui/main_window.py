@@ -449,6 +449,8 @@ class MainWindow(QMainWindow):
         elif self._current_region is not None:
             index = next(i for i, region in enumerate(self._regions) if region is self._current_region)
             self._select_region(index)
+        # 按钮是可勾选的：再按一次当前分区的按钮会取消它的高亮，页面并没有变；按实际显示的页对齐
+        self._sync_section(self._tabs.currentIndex())
 
     def _select_region(self, index: int) -> None:
         if 0 <= index < len(self._regions):

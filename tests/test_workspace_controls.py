@@ -130,6 +130,28 @@ def test_processing_record_takes_the_keyboard_focus_so_select_all_reaches_it(win
     assert selected == window._log.toPlainText() and "probe line two" in selected
 
 
+def test_pressing_the_highlighted_section_button_again_keeps_it_highlighted(window):
+    win = window
+    win._navigation.regionSelected.emit(0)
+    for key, title in (("results", win._tabs.tabText(0)), ("identify", "元素归属"), ("log", "日志")):
+        win._section_buttons[key].click()
+        win._section_buttons[key].click()  # 再按一次当前分区的按钮：按钮会自己取消勾选，页面并没有变
+        assert win._tabs.tabText(win._tabs.currentIndex()) == title
+        assert [name for name, button in win._section_buttons.items() if button.isChecked()] == [key]
+
+
+def test_section_buttons_of_an_empty_workspace_stay_with_the_record():
+    app = QApplication.instance() or QApplication([])
+    win = call(MainWindow)
+    try:
+        win._section_buttons["results"].click()  # 没有谱时没有可显示的相分数页，页面不变
+        assert win._tabs.tabText(win._tabs.currentIndex()) == "日志"
+        assert [name for name, button in win._section_buttons.items() if button.isChecked()] == ["log"]
+    finally:
+        win.close()
+        app.processEvents()
+
+
 def test_export_cancel_and_failure_preserve_result(window, monkeypatch, tmp_path):
     from PySide6.QtWidgets import QFileDialog
     result = {"phases": ["A"], "fractions": np.array([1.]), "std": np.array([.1])}
