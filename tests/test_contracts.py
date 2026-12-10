@@ -1,4 +1,5 @@
 """契约包装自身：调用阶段报断言失败；夹具阶段的失败中止夹具并延后到调用阶段，由运行器计为检出。"""
+import ast
 import os
 import re
 import subprocess
@@ -317,3 +318,63 @@ def test_skipped_and_xfailed_tests_stay_that_way_without_a_teardown_complaint(tm
     assert re.search(r"^1 passed, 2 skipped, 1 xfailed(, \d+ warnings?)? in ", run.stdout, re.MULTILINE), output
     assert "跳过后用例不应执行" not in output, output
     assert "PluggyTeardownRaisedWarning" not in output, output
+
+
+def test_a_child_started_for_a_test_keeps_utf8_output_whatever_the_environment_says(monkeypatch):
+    """隔离变异运行器以 -I 启动测试进程，环境里的 PYTHONUTF8、PYTHONIOENCODING 对它不生效，它按系统
+    代码页解码；子进程的输出模式于是由 child_environment() 固定给出，调用方按 UTF-8 解码（见下面两条）。
+    显式覆盖仍然优先：严格 GBK 标准输出的用例靠它。"""
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    monkeypatch.setenv("PYTHONIOENCODING", "gbk")
+    environment = contracts.child_environment()
+    assert (environment["PYTHONUTF8"], environment["PYTHONIOENCODING"]) == ("1", "utf-8")
+    environment = contracts.child_environment(PYTHONUTF8="0", PYTHONIOENCODING="gbk:strict")
+    assert (environment["PYTHONUTF8"], environment["PYTHONIOENCODING"]) == ("0", "gbk:strict")
+
+
+def test_child_output_stays_text_when_some_bytes_cannot_be_decoded(monkeypatch):
+    """约定：子进程固定用 UTF-8 输出，测试按 UTF-8 解码、无法解码的字节替换。不写 errors= 时，
+    subprocess 的读取线程遇到这样的字节抛 UnicodeDecodeError，stdout 和 stderr 成了 None；把
+    proc.stderr[-800:] 写在断言消息里的用例于是报 TypeError，运行器把它记成基础设施错误，
+    一次检出也就丢了（2026-12-10 归属引擎第 220 行的变异体）。"""
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
+    monkeypatch.setenv("PYTHONIOENCODING", "gbk")
+    code = ("import sys; sys.stdout.write('结果 '); sys.stdout.flush(); sys.stdout.buffer.write(b'\\xff\\n'); "
+            "sys.stderr.buffer.write(b'\\xff\\n'); raise SystemExit(3)")
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", env=contracts.child_environment(), timeout=120)
+    assert run.returncode == 3
+    assert run.stdout == "结果 \ufffd\n", "无法解码的字节被替换，其余文字原样保留"
+    assert run.stderr == "\ufffd\n"
+
+
+def _means_text(value):
+    """关键字参数的值是否要求按文本解码：text=True、universal_newlines=True、encoding=某编码。"""
+    return not (isinstance(value, ast.Constant) and (value.value is None or value.value is False))
+
+
+def text_pipes_without_error_handling(path):
+    """path 里按文本读取子进程输出、却没有说明遇到无法解码的字节怎么办的调用，返回行号。"""
+    lines = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"run", "Popen", "check_output", "call", "check_call"}
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
+            continue
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
+        decoding = [keywords[name] for name in ("text", "universal_newlines", "encoding") if name in keywords]
+        if not any(_means_text(value) for value in decoding):
+            continue
+        errors = keywords.get("errors")
+        if errors is None or (isinstance(errors, ast.Constant) and errors.value == "strict"):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_every_text_pipe_in_the_test_suite_says_what_to_do_with_undecodable_bytes():
+    """守住上面这条约定：测试代码里新增的子进程调用只要按文本解码，就要同时写 errors=（不是 "strict"）。"""
+    offenders = {}
+    for path in sorted(TESTS.glob("*.py")):
+        for line in text_pipes_without_error_handling(path):
+            offenders[f"{path.name}:{line}"] = None
+    assert not offenders, "按文本读取子进程输出的调用要同时写 errors=…：" + "、".join(offenders)

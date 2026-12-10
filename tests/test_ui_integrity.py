@@ -85,7 +85,7 @@ def test_settings_real_ini_persists_across_processes(tmp_path, monkeypatch, use_
         "print(json.dumps({'directory': _last_open_dir(), 'settings': _settings().fileName()}))"
     )
     process = subprocess.run([sys.executable, "-c", code], env=child_environment(),
-        capture_output=True, text=True, timeout=90)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     assert process.returncode == 0, process.stderr
     restored = json.loads(process.stdout)
     assert Path(restored["directory"]) == directory

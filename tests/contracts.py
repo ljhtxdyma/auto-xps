@@ -205,10 +205,15 @@ def child_environment(**overrides) -> dict:
     """启动 Python 子进程用的环境变量：当前环境，加上 PYTHONPATH——本进程实际导入的 autoxps 源码目录
     在最前——最后用 overrides 覆盖。隔离变异运行器只把它那份快照的源码放进本进程的 sys.path，
     子进程拿不到；不传的话子进程通过可编辑安装导入工作区里的源码，对变异体视而不见
-    （没做可编辑安装的环境里则直接导入失败）。"""
+    （没做可编辑安装的环境里则直接导入失败）。
+
+    子进程固定用 UTF-8 输出（PYTHONUTF8、PYTHONIOENCODING），调用方按 UTF-8 解码并写
+    errors="replace"（见 test_contracts.py）：隔离变异运行器以 -I 启动本进程，本进程不认环境里的
+    这两个变量、按系统代码页解码，不固定的话子进程的输出就可能解不开。"""
     import autoxps  # 延后导入：契约模块也在没有安装 autoxps 的演示项目里使用
     source = str(Path(autoxps.__file__).resolve().parents[1])
-    environment = dict(os.environ, PYTHONPATH=os.pathsep.join([source, os.environ.get("PYTHONPATH", "")]))
+    environment = dict(os.environ, PYTHONPATH=os.pathsep.join([source, os.environ.get("PYTHONPATH", "")]),
+                       PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     environment.update(overrides)
     return environment
 

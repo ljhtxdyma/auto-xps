@@ -304,7 +304,8 @@ def test_main_entry_cold_start_subprocess(tmp_path):
 
     data = tmp_path / "s.csv"
     data.write_text("780.0,100\n780.1,200\n780.2,150\n", encoding="utf-8")
-    # 子进程跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区
+    # 子进程跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区。
+    # 按 UTF-8、替换无法解码的字节：断言消息里的 proc.stderr[...] 不能因为解码失败变成 None。
     env = child_environment(AUTOXPS_EXIT_AFTER_SHOW="1", QT_QPA_PLATFORM="offscreen")
     import time
 
@@ -312,7 +313,8 @@ def test_main_entry_cold_start_subprocess(tmp_path):
     try:
         proc = subprocess.run(
             [sys.executable, "-m", "autoxps", str(data)],
-            capture_output=True, text=True, cwd=Path(__file__).parents[1], env=env,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=Path(__file__).parents[1], env=env,
             timeout=120,
         )
     except subprocess.TimeoutExpired as expired:
@@ -431,7 +433,7 @@ def test_theme_tokens_pinned(qapp):
     )
     out = subprocess.run(
         [sys.executable, "-c", code],
-        capture_output=True, text=True, cwd=Path(__file__).parents[1],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=Path(__file__).parents[1],
     )
     assert out.stdout.strip() == "Microsoft YaHei UI"  # 导入默认 = 回退链首选
 

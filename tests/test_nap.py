@@ -60,14 +60,15 @@ def test_gas_table_and_loss_curves():
 
 
 def test_cli_nap_smoke():
-    # 显式 UTF-8：子进程在 PYTHONUTF8=1 下输出 UTF-8，而父进程若以 -I 启动
-    # （quality/mutation.py 的隔离子进程）会忽略该变量、回落 GBK 解码，
-    # text=True 则在解码 `≈`(E2 89 88) 时抛 UnicodeDecodeError 使 stdout 为 None。
+    # 子进程由 child_environment() 固定用 UTF-8 输出，这里按 UTF-8 解码、无法解码的字节替换。
+    # 父进程以 -I 启动时（quality/mutation.py 的隔离子进程）不认环境里的 PYTHONUTF8、按 GBK 解码；
+    # 机器上没有这个变量时，不固定的话子进程又按 GBK 输出。两种情形下严格解码 `≈` 都会抛
+    # UnicodeDecodeError，stdout 成了 None。
     # 子进程要跑本进程导入的那份源码（隔离变异运行器下是快照），不是可编辑安装指向的工作区。
     r = subprocess.run(
         [sys.executable, "-m", "autoxps.cli", "nap", "--gas", "N2",
          "--pressure", "1", "--distance-mm", "0.5"],
-        capture_output=True, text=True, encoding="utf-8", timeout=120, env=child_environment(),
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, env=child_environment(),
     )
     assert r.returncode == 0
     assert "IMFP = 1.316 mm" in r.stdout and "31.6%" in r.stdout

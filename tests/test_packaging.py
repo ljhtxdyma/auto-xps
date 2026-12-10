@@ -226,7 +226,8 @@ def test_main_entry_probe_subprocess_with_file(tmp_path):
     try:
         proc = subprocess.run(
             [_sys.executable, "-m", "autoxps", str(data)],
-            capture_output=True, text=True, cwd=ROOT, env=env, timeout=180,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=ROOT, env=env, timeout=180,
         )
     except subprocess.TimeoutExpired as expired:
         proc = None

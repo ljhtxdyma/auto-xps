@@ -180,9 +180,10 @@ def test_cmd_help_has_no_shell_errors():
         # 公开克隆（README 的安装步骤之前）没有 .venv：这不是本测试的对象。
         # 缺 venv 时 cmd 会以本地化（中文 GBK）文本报错，见下一个测试。
         pytest.skip("project .venv not created yet")
+    # errors="replace"：严格解码失败时输出成了 None，断言报的就是 TypeError（见 test_contracts.py）
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", str(ROOT / "quality/check.cmd"), "--help"],
-        capture_output=True, encoding="utf-8", timeout=30,
+        capture_output=True, encoding="utf-8", errors="replace", timeout=30,
     )
     assert result.returncode == 0
     assert "--mutate" in result.stdout
@@ -446,7 +447,7 @@ def test_cmd_preserves_utf8_arguments_and_failure_code(tmp_path):
     env = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="gbk")
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", "check.cmd", "中文 参数"],
-        capture_output=True, encoding="utf-8", cwd=quality, env=env, timeout=30,
+        capture_output=True, encoding="utf-8", errors="replace", cwd=quality, env=env, timeout=30,
     )
     assert result.returncode == 7, result.stderr
     assert json.loads(result.stdout) == [1, "utf-8", ["中文 参数"]]
