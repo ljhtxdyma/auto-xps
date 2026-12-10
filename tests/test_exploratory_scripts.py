@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import compare_phi_human as phi  # noqa: E402
 import validate_co2p as co  # noqa: E402
 import validate_thermo as thermo  # noqa: E402
+from contracts import call
 
 DATA = ROOT / "tests" / "data"
 
@@ -38,7 +39,7 @@ def fitted():
 
 def stub_predictor(monkeypatch, module, callback=None):
     calls = []
-    predictor = SimpleNamespace(library=object(), phases=prediction()["phases"])
+    predictor = SimpleNamespace(library=object(), phases=call(prediction)["phases"])
 
     def predict(region):
         calls.append(region)
@@ -126,10 +127,10 @@ def test_thermo_actual_vamas_reaches_predictor_with_one_axis_conversion(axis, tm
     source = vamas_file(tmp_path / "copper.vms", axis)
     calls = stub_predictor(monkeypatch, thermo)
     output = tmp_path / "result.md"
-    status = thermo.main(["--input", str(DATA / "thermo"), "--cu111", str(source),
+    status = call(thermo.main, ["--input", str(DATA / "thermo"), "--cu111", str(source),
                           "--output", str(output)])
     assert status == 0
-    actual = next(r for r in calls if r.name == "Cu111-ox1")
+    actual = call(next, (r for r in calls if r.name == "Cu111-ox1"))
     grid = 280. + .05*np.arange(901)
     counts = np.arange(1., 902.)
     if axis == "Kinetic Energy":
@@ -142,7 +143,7 @@ def test_thermo_actual_vamas_reaches_predictor_with_one_axis_conversion(axis, tm
 
 @pytest.mark.parametrize("shift", [-1.4, 0., 2.3])
 def test_phi_predictor_receives_plus_shift_copy_and_original_is_unchanged(shift):
-    original = XPSRegion("Cu2p", np.array([930., 931., 932.]), np.array([1., 4., 2.]), {"sample": "x"})
+    original = call(XPSRegion, "Cu2p", np.array([930., 931., 932.]), np.array([1., 4., 2.]), {"sample": "x"})
     before_be, before_counts, before_meta = original.be.copy(), original.counts.copy(), dict(original.meta)
 
     def predict(region):
@@ -151,7 +152,7 @@ def test_phi_predictor_receives_plus_shift_copy_and_original_is_unchanged(shift)
         region.be[0], region.counts[0], region.meta["sample"] = -1., 99., "changed"
         return prediction()
 
-    phi.predict_calibrated(SimpleNamespace(predict=predict), original, shift)
+    call(phi.predict_calibrated, SimpleNamespace(predict=predict), original, shift)
     np.testing.assert_array_equal(original.be, before_be)
     np.testing.assert_array_equal(original.counts, before_counts)
     assert original.meta == before_meta
@@ -160,14 +161,14 @@ def test_phi_predictor_receives_plus_shift_copy_and_original_is_unchanged(shift)
 @pytest.mark.parametrize("shift", [-.8, 0., 1.2])
 def test_phi_main_uses_calibrated_predictor_and_custom_assets(shift, tmp_path, monkeypatch):
     spe = phi_files(tmp_path / "inputs")
-    baseline = read_spe(spe)
+    baseline = call(read_spe, spe)
     stub_identify(monkeypatch, shift)
     received, assets = [], []
     predictor = SimpleNamespace(predict=lambda r: received.append(r) or prediction())
     monkeypatch.setattr(phi.PhasePredictor, "load",
                         lambda model, refs: assets.append((model, refs)) or predictor)
     output = tmp_path / "nested" / "comparison.md"
-    assert phi.main(["--input", str(spe.parent), "--output", str(output),
+    assert call(phi.main, ["--input", str(spe.parent), "--output", str(output),
                      "--model", str(tmp_path/"models"), "--refs", str(tmp_path/"refs")]) == 0
     np.testing.assert_allclose(received[0].be, baseline.be+shift)
     np.testing.assert_array_equal(received[0].counts, baseline.counts)
@@ -203,7 +204,7 @@ def test_thermo_failure_keeps_following_cases_and_returns_nonzero(mode, tmp_path
 
     monkeypatch.setattr(thermo, "refine", refinement)
     output = tmp_path / "failure.md"
-    assert thermo.main(["--input", str(inputs), "--cu111", str(source),
+    assert call(thermo.main, ["--input", str(inputs), "--cu111", str(source),
                         "--output", str(output)]) == 1
     assert [r.name for r in calls] == ["P4·Cu2p", "P5·Cu2p", "Cu111-ox1"]
     text = output.read_text(encoding="utf-8")
@@ -221,7 +222,7 @@ def test_thermo_bad_vgd_is_recorded_and_good_file_continues(tmp_path, monkeypatc
     source = vamas_file(tmp_path/"external.vms")
     calls = stub_predictor(monkeypatch, thermo)
     output = tmp_path/"bad.md"
-    assert thermo.main(["--input", str(inputs), "--cu111", str(source), "--output", str(output)]) == 1
+    assert call(thermo.main, ["--input", str(inputs), "--cu111", str(source), "--output", str(output)]) == 1
     assert [r.name for r in calls] == ["Cu2p", "Cu111-ox1"]
     text = output.read_text(encoding="utf-8")
     assert "00bad.VGD | import |" in text and "| Cu2p |" in text
@@ -243,7 +244,7 @@ def test_empty_directory_is_not_success(module, tmp_path, monkeypatch):
 def test_co_missing_main_region_is_failure(tmp_path):
     source = co_file(tmp_path/"wrong.json", name="C1s")
     output = tmp_path/"wrong.md"
-    assert co.main(["--input", str(source), "--output", str(output)]) == 1
+    assert call(co.main, ["--input", str(source), "--output", str(output)]) == 1
     assert "缺少预期 Co2p" in output.read_text(encoding="utf-8")
 
 
@@ -251,7 +252,7 @@ def test_co_empty_project_is_failure_with_saved_evidence(tmp_path):
     source = tmp_path/"empty.json"
     source.write_text('{"Core levels": {}}', encoding="utf-8")
     output = tmp_path/"empty.md"
-    assert co.main(["--input", str(source), "--output", str(output)]) == 1
+    assert call(co.main, ["--input", str(source), "--output", str(output)]) == 1
     assert "import |" in output.read_text(encoding="utf-8")
 
 
@@ -285,7 +286,7 @@ def test_co_real_input_custom_output_and_refinement_failure(mode, tmp_path, monk
         return fitted()
 
     monkeypatch.setattr(co, "refine", refinement)
-    assert co.main(["--input", str(source), "--output", str(output)]) == (0 if mode == "success" else 1)
+    assert call(co.main, ["--input", str(source), "--output", str(output)]) == (0 if mode == "success" else 1)
     assert len(calls) == 1 and calls[0].name == "Co2p"
     text = output.read_text(encoding="utf-8")
     assert "| Co3O4 | 0.70" in text
@@ -301,7 +302,7 @@ def test_phi_parse_errors_remain_visible_and_later_case_executes(tmp_path, monke
     stub_identify(monkeypatch)
     calls = stub_predictor(monkeypatch, phi)
     output = tmp_path/"result.md"
-    assert phi.main(["--input", str(inputs), "--output", str(output)]) == 1
+    assert call(phi.main, ["--input", str(inputs), "--output", str(output)]) == 1
     assert len(calls) == 1
     text = output.read_text(encoding="utf-8")
     assert "a-bad.fit | fit-parse |" in text and "a-bad.spe | spe-import |" in text
@@ -323,7 +324,7 @@ def test_phi_missing_primary_evidence_or_execution_error_is_failure(mode, tmp_pa
             raise RuntimeError("cnn-model-unavailable")
         monkeypatch.setattr(phi.PhasePredictor, "load", broken)
     output = tmp_path/"result.md"
-    assert phi.main(["--input", str(inputs), "--output", str(output)]) == 1
+    assert call(phi.main, ["--input", str(inputs), "--output", str(output)]) == 1
     text = output.read_text(encoding="utf-8")
     expected = {"unpaired": "目录缺少原始 SPE", "no-peaks": "无有效主比较行",
                 "cnn-error": "cnn-model-unavailable"}[mode]
@@ -336,7 +337,7 @@ def test_phi_non_cnn_region_is_explicitly_not_applicable(tmp_path, monkeypatch):
     stub_identify(monkeypatch)
     calls = stub_predictor(monkeypatch, phi)
     output = tmp_path/"result.md"
-    assert phi.main(["--input", str(inputs), "--output", str(output)]) == 0
+    assert call(phi.main, ["--input", str(inputs), "--output", str(output)]) == 0
     assert not calls
     text = output.read_text(encoding="utf-8")
     assert "不适用：配对区域中没有适用的 CNN 族" in text
@@ -350,7 +351,7 @@ def test_phi_ac_error_does_not_abort_valid_fit(tmp_path, monkeypatch):
     stub_identify(monkeypatch)
     calls = stub_predictor(monkeypatch, phi)
     output = tmp_path/"result.md"
-    assert phi.main(["--input", str(inputs), "--output", str(output)]) == 1
+    assert call(phi.main, ["--input", str(inputs), "--output", str(output)]) == 1
     assert len(calls) == 1
     assert "bad.txt | ac-table |" in output.read_text(encoding="utf-8")
 

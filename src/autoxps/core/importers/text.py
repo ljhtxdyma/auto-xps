@@ -1,4 +1,4 @@
-"""严格两列结合能（eV）文本：UTF-8 / 带 BOM 的 UTF-16、可选首标签。"""
+"""严格两列结合能（eV）文本：UTF-8 / 带 BOM 的 UTF-16、可选首标签或 MultiPak ASCII 导出文件头。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,6 +22,9 @@ _REGION_MARKER = re.compile(
     r"(?:region|spectrum|区域|谱区)(?:\s*[:=：]\s*|\s+)\S.*|[A-Z][a-z]?\s*\d+[spdf](?:\d+/\d+)?",
     re.IGNORECASE,
 )
+_COUNT_LINE = re.compile(r"[1-9]\d*,?")
+_EXPORT_WARNING = ("ASCII 导出不含采集参数：按结合能（eV）读取，强度单位、激发源能量与通能未知；"
+                    "需要俄歇分析时请核对光源设置。")
 
 
 def _read_text(path: Path) -> str:
@@ -99,10 +102,71 @@ def _content_line(line: str, has_data: bool) -> str:
     return ""
 
 
-def _parse_text(text: str) -> tuple[str | None, list[tuple[float, float]]]:
+def _field(line: str) -> str:
+    # MultiPak 的 CSV 导出给文件头的每一行（包括列数行）都补一个结尾逗号。
+    return line[:-1].strip() if line.endswith(",") else line
+
+
+def _columns(line: str) -> int | None:
+    parts = _parts(line)
+    return len(parts) if parts and all(_is_number(part) for part in parts) else None
+
+
+def _is_count_line(line: str, following: str) -> bool:
+    # 列数行声明的强度列数之后紧接第一条数据行（能量加 N 列强度）；文件头里恰好是整数的注释后面跟的是文字。
+    return (_COUNT_LINE.fullmatch(line) is not None
+            and _columns(following.strip()) == (int(_field(line)) + 1))
+
+
+def _single_intensity(line: str, number: int) -> None:
+    count = _field(line)
+    if count != "1":
+        raise ValueError(f"第 {number} 行声明了 {count} 列强度；两列文本只支持声明 1 列强度的导出")
+
+
+def _export_header(lines: list[str]) -> list[tuple[int, str]]:
+    """MultiPak ASCII 导出的文件头：区域标签之前的每一行（行号, 内容）；不是这种布局时返回空表。
+
+    这种导出在数据行之前依次写样品名、注释、区域标签和一行列数声明。只有列数行之前都是文字行、
+    列数行之后紧接两列数值行时才认定；其余文件仍按普通两列文本读取，报错不变。
+    """
+    header: list[tuple[int, str]] = []
+    for number, (line, following) in enumerate(zip(lines, lines[1:]), 1):
+        line = _content_line(line.strip(), False)
+        if not line:
+            continue
+        if _parse_line(line) is not None:
+            break  # 列数行之前已经有数值行
+        if _is_count_line(line, following):
+            if not header:
+                break  # 列数行之前没有区域标签
+            _single_intensity(line, number)
+            return header
+        field = _field(line)
+        if field:
+            _check_axis_declaration(field)
+            header.append((number, field))
+    return []
+
+
+def _rows(lines: list[str], start: int) -> list[tuple[float, float]]:
+    """列数行之后只允许两列数值行和注释；出现别的行就报行号，不静默截断。"""
+    rows = []
+    for number, line in enumerate(lines[start:], start + 1):
+        line = _content_line(line.strip(), True)
+        if not line:
+            continue
+        parsed = _parse_line(line)
+        if parsed is None:
+            raise ValueError(f"第 {number} 行必须恰好包含两列数值")
+        rows.append(parsed)
+    return rows
+
+
+def _parse_plain(lines: list[str]) -> tuple[str | None, list[tuple[float, float]]]:
     label = None
     rows = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         line = _content_line(line.strip(), bool(rows))
         if not line:
             continue
@@ -116,12 +180,25 @@ def _parse_text(text: str) -> tuple[str | None, list[tuple[float, float]]]:
     return label, rows
 
 
+def _parse_text(text: str) -> tuple[str | None, list[tuple[float, float]], list[str] | None]:
+    """返回（区域名, 数据行, 导出文件头）；普通两列文本没有文件头，返回 None。"""
+    lines = text.splitlines()
+    export = _export_header(lines)
+    if not export:
+        return (*_parse_plain(lines), None)
+    number, label = export.pop()
+    return _label(label, number), _rows(lines, number + 1), [field for _, field in export]
+
+
 def read_two_column(path: str | Path) -> list[XPSRegion]:
     """读一个两列谱，拒绝坏行、多列或多个数据块以免静默丢失数据。"""
     path = Path(path)
-    label, rows = _parse_text(_read_text(path))
+    label, rows, header = _parse_text(_read_text(path))
     if len(rows) < 2:
         raise ValueError(f"文件 {path.name} 中未找到足够的两列数值行")
     values = np.asarray(rows, dtype=np.float64)
-    return [XPSRegion(name=label or path.stem, be=values[:, 0], counts=values[:, 1],
-                      meta={"source": str(path)})]
+    meta = {"source": str(path)}
+    if header is not None:
+        # 导出里没有强度单位、激发源能量和通能：原样保留文件头，并提示这些参数未知。
+        meta.update(export_header=header, import_warnings=[_EXPORT_WARNING])
+    return [XPSRegion(name=label or path.stem, be=values[:, 0], counts=values[:, 1], meta=meta)]

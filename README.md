@@ -25,14 +25,14 @@ py -3.12 -m venv .venv
 
 ## 使用与格式范围
 
-“打开”或拖入数据 → 选择样本/区域 → “分析当前”或“分析全部” → 检查曲线、残差及分析说明 → 保存会话或导出报告。
+“打开”或拖入数据 → 选择样本/区域 → “分析当前”或“分析全部” → 检查曲线、残差及分析说明 → 保存会话或导出报告。逐步操作、各列结果的含义和常见问题的排查见[使用指南](docs/public/user-guide.md)；使用指南也可以在程序里读：菜单“帮助 → 使用指南”（F1）。
 
 | 输入 | 当前实现范围 |
 |---|---|
-| CSV / TXT / DAT / ASC | 明确的两列单谱文本 |
+| CSV / TXT / DAT / ASC | 明确的两列单谱文本；含 PHI MultiPak 的 ASCII 谱图导出 |
 | KherveFitting JSON | 独立实现的数据适配，保留样本和区域身份 |
 | Thermo | VGD 单谱；VGX 收集同目录树 VGD；Avantage BE/eV Excel 导出 |
-| PHI / ULVAC-PHI | SPE / PRO 的已验证布局，区域、循环、位置分别保留 |
+| PHI / ULVAC-PHI | SPE / PRO 的已验证布局，区域、循环、位置分别保留；MultiPak ASCII 谱图导出按两列文本读入 |
 | Kratos Vision | DSET major 2 普通谱布局；不等于全部岛津格式兼容 |
 | VAMAS | VMS / VAMAS / NPL，限定已支持的实验模式 |
 
@@ -52,7 +52,7 @@ git config core.hooksPath .githooks
 
 ## 文档与许可
 
-- [文档导航](docs/README.md)、[功能地图](docs/features.md)、[架构与数据合同](docs/architecture.md)
+- [文档导航](docs/README.md)、[使用指南](docs/public/user-guide.md)、[功能地图](docs/features.md)、[架构与数据合同](docs/architecture.md)
 - [精修诊断定义](docs/fit-diagnostics.md)、[导入器维护](docs/importer-maintenance.md)
 - [开源研究、采用决定与路线图](docs/public/open-source.md)
 - [更新记录](CHANGELOG.md)、[安全报告](SECURITY.md)

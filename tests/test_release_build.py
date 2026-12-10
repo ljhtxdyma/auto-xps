@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+from contracts import raises
 
 
 @pytest.fixture
@@ -33,8 +34,7 @@ def test_build_path_excludes_host_runtime_but_keeps_required_tools(builder, tmp_
 
 
 def test_missing_windows_environment_is_rejected(builder):
-    with pytest.raises(ValueError, match="SystemRoot"):
-        builder.clean_build_environment({})
+    raises(ValueError, builder.clean_build_environment, {}, match="SystemRoot")
 
 
 @pytest.mark.parametrize("file", [False, True])
@@ -45,8 +45,7 @@ def test_existing_build_is_preserved_and_rejected(builder, tmp_path, file):
     else:
         target.mkdir()
         (target / "Analysis-00.toc").write_text("old-dll-cache")
-    with pytest.raises(ValueError, match="全新"):
-        builder._require_fresh_directory(target)
+    raises(ValueError, builder._require_fresh_directory, target, match="全新")
     assert target.exists()
 
 
@@ -65,8 +64,9 @@ def test_build_runs_patch_then_pyinstaller_with_clean_environment(builder, tmp_p
 
 
 def test_same_output_and_work_are_rejected(builder, tmp_path):
-    with pytest.raises(ValueError, match="必须不同"):
-        builder.main(["--distpath", str(tmp_path / "same"), "--workpath", str(tmp_path / "same")])
+    raises(ValueError, builder.main,
+           ["--distpath", str(tmp_path / "same"), "--workpath", str(tmp_path / "same")],
+           match="必须不同")
 
 
 def test_failed_compatibility_patch_stops_before_packaging(builder, tmp_path, monkeypatch):
@@ -76,6 +76,6 @@ def test_failed_compatibility_patch_stops_before_packaging(builder, tmp_path, mo
         calls.append(command)
         raise builder.subprocess.CalledProcessError(1, command)
     monkeypatch.setattr(builder.subprocess, "run", fail)
-    with pytest.raises(builder.subprocess.CalledProcessError):
-        builder.main(["--distpath", str(tmp_path / "out"), "--workpath", str(tmp_path / "work")])
+    raises(builder.subprocess.CalledProcessError, builder.main,
+           ["--distpath", str(tmp_path / "out"), "--workpath", str(tmp_path / "work")])
     assert len(calls) == 1

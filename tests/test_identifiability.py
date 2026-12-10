@@ -17,6 +17,7 @@ from autoxps.core.identifiability import (
     identifiability_note,
     measure_identifiability,
 )
+from contracts import call
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,7 +69,7 @@ def rejected(matrix, names, match):
 def _library(folder: str):
     from autoxps.knowledge.library import ReferenceLibrary
 
-    lib = ReferenceLibrary.load(ROOT / "data" / folder)
+    lib = call(ReferenceLibrary.load, ROOT / "data" / folder)
     return lib.matrix(), list(lib.phase_names)
 
 
@@ -399,8 +400,8 @@ def test_every_family_matches_regardless_of_phase_order(phases, family):
 def test_unmatched_or_missing_library_returns_none(monkeypatch):
     from autoxps.core import results
 
-    assert results.identifiability_note_for_phases([]) is None
-    assert results.identifiability_note_for_phases(["Unknown phase"]) is None
+    assert call(results.identifiability_note_for_phases, []) is None
+    assert call(results.identifiability_note_for_phases, ["Unknown phase"]) is None
     # 参考库目录缺失时静默返回 None，不抛异常
     monkeypatch.setattr(results, "_IDENTIFIABILITY_BY_PHASES",
                         {("X",): ("X2p", "references-does-not-exist")})

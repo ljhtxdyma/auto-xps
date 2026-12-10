@@ -16,6 +16,7 @@ from autoxps.core.fit_diagnostics import (
 from autoxps.core.model import XPSRegion
 from autoxps.core.results import RAW_REFERENCE_BASIS
 from autoxps.knowledge.library import ReferenceLibrary
+from contracts import call, raises, require
 
 refiner = importlib.import_module("autoxps.fit.refine")
 
@@ -23,8 +24,8 @@ refiner = importlib.import_module("autoxps.fit.refine")
 def test_analytical_statistics_use_independent_centering_and_uncentered_dw():
     residual = np.array([.1, .2, .4, .3])
     original = residual.copy()
-    result = measure_fit_diagnostics(residual)
-    assert result == FitDiagnostics(4, pytest.approx(np.sqrt(.075)),
+    result = call(measure_fit_diagnostics, residual)
+    assert result == call(FitDiagnostics, 4, pytest.approx(np.sqrt(.075)),
                                     pytest.approx(np.sqrt(3 / 28)), pytest.approx(.2))
     assert type(result.residual_rmse) is type(result.residual_lag1) is float
     assert type(result.durbin_watson) is float and type(result.n_points) is int
@@ -43,7 +44,7 @@ def test_analytical_statistics_use_independent_centering_and_uncentered_dw():
     ([2., 1., 1.], np.sqrt(2), None, 1 / 6),
 ])
 def test_zero_constant_alternating_and_short_residuals(residual, rmse, lag1, dw):
-    result = measure_fit_diagnostics(np.array(residual))
+    result = call(measure_fit_diagnostics, np.array(residual))
     assert result.residual_rmse == pytest.approx(rmse)
     assert result.residual_lag1 == pytest.approx(lag1) if lag1 is not None else result.residual_lag1 is None
     assert result.durbin_watson == pytest.approx(dw) if dw is not None else result.durbin_watson is None
@@ -53,7 +54,7 @@ def test_zero_constant_alternating_and_short_residuals(residual, rmse, lag1, dw)
 def test_statistics_are_stable_above_negligible_threshold(scale):
     residual = np.array([1., 2., 4., 3.]) * scale
     with np.errstate(all="raise"):
-        result = measure_fit_diagnostics(residual)
+        result = call(measure_fit_diagnostics, residual)
     assert result.residual_rmse == pytest.approx(abs(scale) * np.sqrt(7.5))
     assert result.residual_lag1 == pytest.approx(np.sqrt(3 / 28))
     assert result.durbin_watson == pytest.approx(.2)
@@ -62,7 +63,7 @@ def test_statistics_are_stable_above_negligible_threshold(scale):
 def test_largest_finite_residual_is_measurable_without_overflow():
     peak = np.finfo(float).max
     with np.errstate(all="raise"):
-        result = measure_fit_diagnostics(np.array([peak, -peak, peak]))
+        result = call(measure_fit_diagnostics, np.array([peak, -peak, peak]))
     assert result.residual_rmse == peak
     assert result.residual_lag1 == pytest.approx(-1.)
     assert result.durbin_watson == pytest.approx(8 / 3)
@@ -71,7 +72,7 @@ def test_largest_finite_residual_is_measurable_without_overflow():
 def test_adjacent_float_alternation_retains_perfect_negative_correlation():
     residual = np.array([1., np.nextafter(1., 2.), 1., np.nextafter(1., 2.)])
     with np.errstate(all="raise"):
-        result = measure_fit_diagnostics(residual)
+        result = call(measure_fit_diagnostics, residual)
     assert result.residual_lag1 == pytest.approx(-1., abs=1e-15)
     assert result.durbin_watson == pytest.approx(3. * np.spacing(1.)**2 / 4., rel=1e-15, abs=0.)
 
@@ -84,7 +85,7 @@ def test_near_constant_shape_survives_translation_and_binary_scaling(exponent, s
     base = sign * np.ldexp(1.5, exponent)
     residual = base + np.spacing(abs(base)) * offsets
     with np.errstate(all="raise"):
-        result = measure_fit_diagnostics(residual)
+        result = call(measure_fit_diagnostics, residual)
     assert result.residual_lag1 == pytest.approx(-.2, abs=1e-15)
     assert result.residual_rmse == pytest.approx(abs(base), rel=1e-15)
     canonical = sign * 1.5 + np.spacing(1.5) * offsets
@@ -94,8 +95,8 @@ def test_near_constant_shape_survives_translation_and_binary_scaling(exponent, s
 
 def test_translation_preserves_pearson_but_changes_uncentered_dw():
     offsets = np.array([0., 1., 4., 2., 3., 0.])
-    original = measure_fit_diagnostics(offsets)
-    translated = measure_fit_diagnostics(offsets + 1024.)
+    original = call(measure_fit_diagnostics, offsets)
+    translated = call(measure_fit_diagnostics, offsets + 1024.)
     assert translated.residual_lag1 == pytest.approx(original.residual_lag1, abs=1e-15)
     assert original.durbin_watson == pytest.approx(24. / 30.)
     assert translated.durbin_watson == pytest.approx(24. / np.sum((offsets + 1024.)**2))
@@ -105,10 +106,10 @@ def test_translation_preserves_pearson_but_changes_uncentered_dw():
 def test_serial_threshold_depends_on_maximum_magnitude_not_variance():
     peak = np.nextafter(1e-12, np.inf)
     residual = np.array([peak, -peak, peak, -peak])
-    result = measure_fit_diagnostics(residual)
+    result = call(measure_fit_diagnostics, residual)
     assert result.residual_lag1 == pytest.approx(-1.)
     assert result.durbin_watson == pytest.approx(3.)
-    tiny = measure_fit_diagnostics(residual * 1e-200)
+    tiny = call(measure_fit_diagnostics, residual * 1e-200)
     assert tiny.residual_rmse > 0.
     assert tiny.residual_lag1 is tiny.durbin_watson is None
 
@@ -118,23 +119,22 @@ def test_serial_threshold_depends_on_maximum_magnitude_not_variance():
     ["1", "2"], [1j, 2j], [True, False],
 ])
 def test_missing_nonfinite_and_invalid_residuals_reject(residual):
-    with pytest.raises(ValueError, match="residual"):
-        measure_fit_diagnostics(residual)
+    raises(ValueError, measure_fit_diagnostics, residual, match="residual")
 
 
 @pytest.mark.parametrize("parameter", BOUND_PARAMETERS)
 @pytest.mark.parametrize("value,side", [(-2., "lower"), (-1.9995, "lower"),
                                         (3., "upper"), (np.nextafter(2.9995, 3.), "upper")])
 def test_bound_hits_use_actual_parameter_range(parameter, value, side):
-    hits = parameter_bound_hits(parameter, value, -2., 3.)
-    assert hits == (ParameterBoundHit(parameter, side, value, -2., 3., .0005),)
+    hits = call(parameter_bound_hits, parameter, value, -2., 3.)
+    assert hits == (call(ParameterBoundHit, parameter, side, value, -2., 3., .0005),)
     for field in (hits[0].value, hits[0].lower, hits[0].upper, hits[0].tolerance):
         assert type(field) is float
 
 
 @pytest.mark.parametrize("value", [0., -1.999, 2.999])
 def test_interior_values_do_not_report_bound_hits(value):
-    assert parameter_bound_hits("shift_eV", value, -2., 3.) == ()
+    assert call(parameter_bound_hits, "shift_eV", value, -2., 3.) == ()
 
 
 @pytest.mark.parametrize("side", ["lower", "upper"])
@@ -143,26 +143,29 @@ def test_narrow_offset_range_does_not_round_tolerance_outward(side):
     value = np.nextafter(lower, upper) if side == "lower" else np.nextafter(upper, lower)
     distance = value - lower if side == "lower" else upper - value
     assert distance > (upper - lower) * 1e-4
-    assert parameter_bound_hits("shift_eV", value, lower, upper) == ()
+    assert call(parameter_bound_hits, "shift_eV", value, lower, upper) == ()
 
 
 def test_rounded_decimal_boundary_is_classified_by_actual_distance():
     assert 3. - 2.9995 > .0005
-    assert parameter_bound_hits("shift_eV", 2.9995, -2., 3.) == ()
+    assert call(parameter_bound_hits, "shift_eV", 2.9995, -2., 3.) == ()
 
 
 @pytest.mark.parametrize("upper", [1e-319, np.finfo(float).tiny, 1e300])
 def test_bound_tolerance_remains_positive_and_relative_at_extreme_ranges(upper):
     for value, side in ((0., "lower"), (upper, "upper")):
-        hit, = parameter_bound_hits("bg0", value, 0., upper)
+        hits = call(parameter_bound_hits, "bg0", value, 0., upper)
+        require(len(hits) == 1, "值恰在一端时应只报一个边界命中")  # 两端都报时按断言报出，不是解包的 ValueError
+        hit = hits[0]
         assert hit.side == side
         assert hit.tolerance == upper * 1e-4 and hit.tolerance > 0.
-    assert parameter_bound_hits("bg0", upper / 2., 0., upper) == ()
+    assert call(parameter_bound_hits, "bg0", upper / 2., 0., upper) == ()
 
 
 def test_bound_range_with_unrepresentable_tolerance_rejects():
-    with pytest.raises(ValueError, match="positive representable tolerance"):
-        parameter_bound_hits("bg0", 0., 0., np.nextafter(0., 1.))
+    raises(ValueError, parameter_bound_hits,
+           "bg0", 0., 0., np.nextafter(0., 1.),
+           match="positive representable tolerance")
 
 
 @pytest.mark.parametrize("parameter,value,lower,upper", [
@@ -173,28 +176,27 @@ def test_bound_range_with_unrepresentable_tolerance_rejects():
     ("shift_eV", 2., -1., 1.), ("shift_eV", -2., -1., 1.),
 ])
 def test_invalid_bound_parameters_reject(parameter, value, lower, upper):
-    with pytest.raises(ValueError):
-        parameter_bound_hits(parameter, value, lower, upper)
+    raises(ValueError, parameter_bound_hits, parameter, value, lower, upper)
 
 
 def test_diagnostic_dtos_are_frozen_and_hits_remain_a_tuple():
-    hit = parameter_bound_hits("bg0", 0., 0., .4)[0]
-    result = measure_fit_diagnostics(np.array([.1, .2]), bound_hits=(hit,))
+    hits = call(parameter_bound_hits, "bg0", 0., 0., .4)
+    require(len(hits) == 1, "值恰在下限时应只报一个边界命中")  # 没有命中或命中多于一个时按断言报出，不是 IndexError
+    hit = hits[0]
+    result = call(measure_fit_diagnostics, np.array([.1, .2]), bound_hits=(hit,))
     assert result.bound_hits == (hit,)
-    with pytest.raises(FrozenInstanceError):
-        result.n_points = 9
-    with pytest.raises(FrozenInstanceError):
-        hit.value = .2
+    raises(FrozenInstanceError, setattr, result, "n_points", 9)
+    raises(FrozenInstanceError, setattr, hit, "value", .2)
 
 
 def test_refinement_bound_hits_exclude_fractions_and_expressions():
-    params = refiner._build_params(2, np.array([.5, .5]), 3.)
+    params = call(refiner._build_params, 2, np.array([.5, .5]), 3.)
     params["shift_eV"].set(value=1., min=-2., max=1.)
     params["sigma_eV"].set(value=0., min=0., max=4.)
     params["bg0"].set(value=0.)
     params["bg1"].set(expr="0.1")
     params["f0"].set(value=0.)
-    hits = refiner._refinement_bound_hits(params)
+    hits = call(refiner._refinement_bound_hits, params)
     assert [(hit.parameter, hit.side) for hit in hits] == [
         ("shift_eV", "upper"), ("sigma_eV", "lower"), ("bg0", "lower"),
     ]
@@ -203,7 +205,7 @@ def test_refinement_bound_hits_exclude_fractions_and_expressions():
 
 
 def test_legacy_refine_result_construction_has_no_diagnostics():
-    result = refiner.RefineResult(["one"], np.array([1.]), 0., 0., 1.,
+    result = call(refiner.RefineResult, ["one"], np.array([1.]), 0., 0., 1.,
                                   np.ones(3), np.arange(3))
     assert result.diagnostics is None
 
@@ -211,9 +213,9 @@ def test_legacy_refine_result_construction_has_no_diagnostics():
 def test_refine_measures_masked_model_residual_without_changing_prior_outputs(monkeypatch):
     grid = np.linspace(0., 10., 100)
     counts = 1. + np.exp(-((grid - 5.) / 2.)**2)
-    region = XPSRegion("measured", grid[20:80], 100. * counts[20:80])
-    library = ReferenceLibrary({"one": XPSRegion("one", grid, counts)})
-    params = refiner._build_params(1, np.array([1.]), 3.)
+    region = call(XPSRegion, "measured", grid[20:80], 100. * counts[20:80])
+    library = call(ReferenceLibrary, {"one": call(XPSRegion, "one", grid, counts)})
+    params = call(refiner._build_params, 1, np.array([1.]), 3.)
     params["shift_eV"].set(value=.2)
     params["sigma_eV"].set(value=.5)
     params["bg0"].set(value=.4)
@@ -235,7 +237,8 @@ def test_refine_measures_masked_model_residual_without_changing_prior_outputs(mo
 
     monkeypatch.setattr(refiner, "_phase_stack", model_with_unmeasured_outliers)
     monkeypatch.setattr(refiner, "measure_fit_diagnostics", capture_measurement)
-    result = refiner.refine(region, library)
+    result = call(refiner.refine, region, library)
+    require(result is not None, "精修应返回结果")
     y = region.resample_onto(grid).counts
     y_norm = y / y.max()
     mask = (grid >= region.be[0]) & (grid <= region.be[-1])
@@ -249,7 +252,7 @@ def test_refine_measures_masked_model_residual_without_changing_prior_outputs(mo
     assert result.normalization_peak == y.max() and result.fraction_basis == RAW_REFERENCE_BASIS
     np.testing.assert_array_equal(result.fractions, [1.])
     np.testing.assert_array_equal(result.grid, grid)
-    expected_phases = refiner._phase_curves(params, counts[None, :] / counts.max(),
+    expected_phases = call(refiner._phase_curves, params, counts[None, :] / counts.max(),
                                           grid[1] - grid[0], np.array([1.]), ["one"])
     np.testing.assert_array_equal(result.phase_curves[0][1], expected_phases[0][1])
     np.testing.assert_array_equal(result.model_curve, model_with_unmeasured_outliers(

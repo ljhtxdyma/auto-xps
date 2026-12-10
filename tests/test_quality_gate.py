@@ -180,9 +180,10 @@ def test_cmd_help_has_no_shell_errors():
         # 公开克隆（README 的安装步骤之前）没有 .venv：这不是本测试的对象。
         # 缺 venv 时 cmd 会以本地化（中文 GBK）文本报错，见下一个测试。
         pytest.skip("project .venv not created yet")
+    # errors="replace"：严格解码失败时输出成了 None，断言报的就是 TypeError（见 test_contracts.py）
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", str(ROOT / "quality/check.cmd"), "--help"],
-        capture_output=True, encoding="utf-8", timeout=30,
+        capture_output=True, encoding="utf-8", errors="replace", timeout=30,
     )
     assert result.returncode == 0
     assert "--mutate" in result.stdout
@@ -208,6 +209,210 @@ def test_mutation_subset_script_runs_only_requested_modules():
         sys.path[:] = saved_path
         for name in set(sys.modules) - set(saved_modules):
             del sys.modules[name]
+
+
+@pytest.fixture
+def subset():
+    saved_path, saved_modules = list(sys.path), dict(sys.modules)
+    spec = importlib.util.spec_from_file_location(
+        "mutation_subset_under_test", ROOT / "scripts/run_mutation_subset.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    yield module
+    sys.path[:] = saved_path
+    for name in set(sys.modules) - set(saved_modules):
+        del sys.modules[name]
+
+
+def tiny_project(subset, tmp_path, source="def answer():\n    return 4\n"):
+    """最小的可变异项目（同 tests/test_mutation_isolation.py）；脚本的根目录和
+    结论日志都指向这个临时目录。"""
+    path = tmp_path / "src/tiny.py"
+    path.parent.mkdir()
+    path.write_text(source, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_value.py").write_text(
+        "from tiny import answer\ndef test_value():\n    assert answer() == 4\n", encoding="utf-8")
+    (tmp_path / "quality").mkdir()
+    shutil.copyfile(ROOT / "quality/mutation.py", tmp_path / "quality/mutation.py")
+    subset.ROOT = tmp_path
+    subset.JOURNAL = tmp_path / "build" / "mutation-subset.json"
+    return path
+
+
+PASSED = {"status": "passed", "errors": []}
+KILLED = {"status": "killed", "errors": [], "assertion_failures": ["tests/test_value.py::test_value"]}
+SURVIVOR = {"status": "passed", "errors": []}
+TIMEOUT = {"status": "infrastructure_error", "errors": ["Timed out after 300 seconds"]}
+LEAK = {"status": "infrastructure_error",
+        "errors": ["call error: tests/test_value.py::test_value: RuntimeError"]}
+INTERRUPT = "interrupt"
+
+
+class FakeEngine:
+    """按剧本逐轮给出结果的假引擎：`_ignore` 与真引擎同名同义（至少同样忽略
+    build/，结论日志在那里），状态行的打印格式也与真引擎一致。"""
+
+    def __init__(self, rounds):
+        self.rounds, self.submitted = list(rounds), []
+
+    _ignore = staticmethod(lambda directory, names: set(names) & {"build"})
+
+    def run_isolated(self, root, cfg, files, make_mutants):
+        labels = [label for file in files
+                  for label, _ in make_mutants(file.read_text(encoding="utf-8"))]
+        self.submitted.append(labels)
+        baseline, *rows = self.rounds.pop(0)
+        report = {"baseline": baseline, "errors": [], "mutants": []}
+        if baseline["status"] != "passed":
+            report["errors"].append("Isolated baseline did not pass")
+        for label, row in zip(labels, rows):
+            if row is INTERRUPT:
+                raise KeyboardInterrupt
+            print(f"  [{row['status']}] src\\tiny.py: {label}", flush=True)
+            report["mutants"].append(dict(row, file="src/tiny.py", mutation=label))
+            if row["status"] == "infrastructure_error":
+                report["errors"].append("Mutation infrastructure failed")
+                break
+        return report
+
+
+def test_mutation_subset_script_resumes_from_its_journal(subset, tmp_path, capsys):
+    """结论一得出就落盘：同一棵源码树上的第二次运行只沿用，不再跑引擎；
+    源码一变，旧结论作废，重新跑。"""
+    source = tiny_project(subset, tmp_path)
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "MUTATION_SUBSET: PASS" in output and "[killed]" in output
+    journal = json.loads(subset.JOURNAL.read_text(encoding="utf-8"))
+    assert [row[3] for row in journal["decisions"]] == ["killed"]
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "[killed]" not in output and "1 个在同一棵源码树上已有结论" in output
+    assert "Isolated mutations: 1, assertion kills: 1（其中 1 个沿用之前的结论）" in output
+    assert "MUTATION_SUBSET: PASS" in output
+    source.write_text("def answer():\n    return 5\n", encoding="utf-8")
+    (tmp_path / "tests/test_value.py").write_text(
+        "from tiny import answer\ndef test_value():\n    assert answer() == 5\n", encoding="utf-8")
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "之前的结论不再沿用" in output and "[killed]" in output
+
+
+def test_mutation_subset_journal_merges_what_another_process_recorded(subset, tmp_path):
+    """两个进程在同一棵源码树上跑不同的模块时共用一个结论文件：写入时并入对方
+    已记下的结论，不互相覆盖；源码树变了的旧结论不并入，写坏的文件当作没有。"""
+    subset.JOURNAL = tmp_path / "build" / "mutation-subset.json"
+    first = {("src/a.py", "x", "1"): "killed"}
+    subset.save_journal("tree", first)
+    other = json.loads(subset.JOURNAL.read_text(encoding="utf-8"))
+    other["decisions"].append(["src/b.py", "y", "2", "killed"])
+    subset.JOURNAL.write_text(json.dumps(other), encoding="utf-8")  # 另一个进程的写入
+    mine = {("src/a.py", "z", "3"): "killed"}
+    subset.save_journal("tree", mine)
+    assert sorted(mine) == [("src/a.py", "x", "1"), ("src/a.py", "z", "3"), ("src/b.py", "y", "2")]
+    stored, decisions = subset.read_journal()
+    assert stored == "tree" and decisions == mine
+    fresh = {("src/c.py", "w", "4"): "killed"}
+    subset.save_journal("another tree", fresh)
+    assert len(fresh) == 1 and subset.load_journal("another tree") == fresh
+    assert subset.load_journal("tree") == {}  # 源码树变了：不沿用
+    subset.JOURNAL.write_text('{"fingerprint": "tree", "decisi', encoding="utf-8")  # 写到一半断电
+    assert subset.load_journal("tree") == {}
+
+
+def five_mutants(subset, source):
+    labels = [label for label, _ in subset.run_checks.make_mutants(source.read_text(encoding="utf-8"))]
+    assert len(labels) == 5
+    return labels
+
+
+def test_mutation_subset_script_retries_only_timeouts_and_only_what_is_undecided(
+        subset, tmp_path, capsys, monkeypatch):
+    """超时（电脑睡眠、机器被占用）只重跑超时的那一个，已得出的结论不重跑。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, KILLED, TIMEOUT], [PASSED, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 0
+    output = capsys.readouterr().out
+    assert "[重跑 1/2]" in output
+    assert "Isolated mutations: 5, assertion kills: 5" in output and "MUTATION_SUBSET: PASS" in output
+    assert engine.submitted == [labels, labels[2:]]
+
+
+def test_mutation_subset_script_retries_a_timed_out_baseline(subset, tmp_path, monkeypatch):
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[TIMEOUT], [PASSED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 0
+    assert len(engine.submitted) == 2
+
+
+def test_mutation_subset_script_names_the_tests_that_killed_the_baseline(subset, tmp_path, capsys, monkeypatch):
+    """基线自己被测试的断言判死（错误列表是空的）：失败行列出失败的用例，不再只有“基线: []”；
+    这不是超时，只跑这一轮，不重跑。"""
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert "[FAIL] 基线: ['tests/test_value.py::test_value']" in output
+    assert "[重跑" not in output and "MUTATION_SUBSET: FAIL" in output
+    assert len(engine.submitted) == 1
+
+
+def test_mutation_subset_script_does_not_retry_other_infrastructure_errors(
+        subset, tmp_path, capsys, monkeypatch):
+    """泄漏之类的错误一次即判失败；重跑命令时沿用已有的结论，但不重试它。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, LEAK], [PASSED, LEAK]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert "[重跑" not in output and "RuntimeError" in output
+    assert "[FAIL] Mutation stage: baseline, survivor, or infrastructure failure" in output
+    assert "Isolated mutations: 5, assertion kills: 1" in output and "MUTATION_SUBSET: FAIL" in output
+    assert subset.main([str(source)]) == 1
+    assert engine.submitted == [labels, labels[1:]]
+
+
+def test_mutation_subset_script_reports_survivors_after_running_the_rest(
+        subset, tmp_path, capsys, monkeypatch):
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, SURVIVOR, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert len(engine.submitted) == 1
+    assert f"[FAIL] 存活变异体: src/tiny.py: {labels[1]}" in output
+    assert "Isolated mutations: 5, assertion kills: 4" in output and "MUTATION_SUBSET: FAIL" in output
+
+
+def test_mutation_subset_script_stops_after_repeated_timeouts(subset, tmp_path, capsys, monkeypatch):
+    """真把测试拖死的个体每次都超时：重跑 RETRIES 次后照样判失败。"""
+    source = tiny_project(subset, tmp_path)
+    engine = FakeEngine([[PASSED, TIMEOUT]] * (subset.RETRIES + 1))
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 1
+    output = capsys.readouterr().out
+    assert len(engine.submitted) == subset.RETRIES + 1
+    assert "Timed out after 300 seconds" in output and "MUTATION_SUBSET: FAIL" in output
+
+
+def test_mutation_subset_script_keeps_decisions_made_before_an_interrupt(
+        subset, tmp_path, capsys, monkeypatch):
+    """Ctrl+C 打断：已经得出的结论保留，重跑同一条命令从中断处继续。"""
+    source = tiny_project(subset, tmp_path, "def answer():\n    return 4 + 3 - 2\n")
+    labels = five_mutants(subset, source)
+    engine = FakeEngine([[PASSED, KILLED, KILLED, INTERRUPT], [PASSED, KILLED, KILLED, KILLED]])
+    monkeypatch.setattr(subset, "load_engine", lambda: engine)
+    assert subset.main([str(source)]) == 130
+    assert "[中断]" in capsys.readouterr().out
+    assert subset.main([str(source)]) == 0
+    assert engine.submitted == [labels, labels[2:]]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows CMD entry")
@@ -242,7 +447,7 @@ def test_cmd_preserves_utf8_arguments_and_failure_code(tmp_path):
     env = dict(os.environ, PYTHONUTF8="0", PYTHONIOENCODING="gbk")
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", "check.cmd", "中文 参数"],
-        capture_output=True, encoding="utf-8", cwd=quality, env=env, timeout=30,
+        capture_output=True, encoding="utf-8", errors="replace", cwd=quality, env=env, timeout=30,
     )
     assert result.returncode == 7, result.stderr
     assert json.loads(result.stdout) == [1, "utf-8", ["中文 参数"]]

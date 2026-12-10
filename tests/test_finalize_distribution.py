@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+from contracts import call, raises
 
 
 @pytest.fixture
@@ -55,16 +56,14 @@ def test_finalize_uses_selected_target_for_shortcut(finalize, tmp_path, monkeypa
 
 def test_missing_exe_does_not_create_destination(finalize, tmp_path):
     target = tmp_path / "missing"
-    with pytest.raises(ValueError, match="缺少"):
-        finalize.copy_dist_assets(target)
+    raises(ValueError, finalize.copy_dist_assets, target, match="缺少")
     assert not target.exists()
 
 
 def test_missing_companion_does_not_half_update_candidate(finalize, tmp_path):
     target = candidate(tmp_path)
     (finalize.ASSETS / "unexpected-directory").mkdir()
-    with pytest.raises(ValueError, match="非文件"):
-        finalize.copy_dist_assets(target)
+    raises(ValueError, finalize.copy_dist_assets, target, match="非文件")
     assert sorted(p.name for p in target.iterdir()) == ["AutoXPS.exe"]
 
 
@@ -74,8 +73,7 @@ def test_missing_license_does_not_half_update_existing_candidate(finalize, tmp_p
     (target / "app.ico").write_bytes(b"previous icon")
     before = {p.name: p.read_bytes() for p in target.iterdir()}
     (finalize.ROOT / "LICENSE").unlink()
-    with pytest.raises(ValueError, match="缺失"):
-        finalize.copy_dist_assets(target)
+    raises(ValueError, finalize.copy_dist_assets, target, match="缺失")
     assert {p.name: p.read_bytes() for p in target.iterdir()} == before
 
 
@@ -84,9 +82,11 @@ def test_shortcut_requires_complete_assets(finalize, tmp_path, monkeypatch, asse
     target = candidate(tmp_path)
     (target / "app.ico").write_bytes(b"icon")
     (target / asset).unlink()
-    monkeypatch.setattr(finalize.subprocess, "run", lambda *a, **k: pytest.fail("不完整候选不得改入口"))
-    with pytest.raises(ValueError, match="必须有"):
-        finalize.make_desktop_shortcut(target)
+    def refuse(*args, **kwargs):
+        raise AssertionError("不完整候选不得改入口")  # 不用 pytest.fail：运行器只认 AssertionError
+
+    monkeypatch.setattr(finalize.subprocess, "run", refuse)
+    raises(ValueError, finalize.make_desktop_shortcut, target, match="必须有")
 
 
 def test_shortcut_quotes_literal_path_without_deleting_old_link(finalize, tmp_path, monkeypatch):
@@ -98,7 +98,7 @@ def test_shortcut_quotes_literal_path_without_deleting_old_link(finalize, tmp_pa
     args, options = calls[0]
     assert options == {"check": True}
     assert args[:4] == ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
-    assert finalize._ps_literal(target / "AutoXPS.exe") in args[4]
+    assert call(finalize._ps_literal, target / "AutoXPS.exe") in args[4]
     assert "''quoted''" in args[4]
     assert "Remove-Item" not in args[4]
     assert "Bypass" not in args
@@ -110,15 +110,14 @@ def test_shortcut_launch_failure_propagates(finalize, tmp_path, monkeypatch):
     def denied(*args, **kwargs):
         raise PermissionError("shortcut write denied")
     monkeypatch.setattr(finalize.subprocess, "run", denied)
-    with pytest.raises(PermissionError, match="denied"):
-        finalize.make_desktop_shortcut(target)
+    raises(PermissionError, finalize.make_desktop_shortcut, target, match="denied")
 
 
 def test_portable_shortcut_keeps_path_in_environment():
     script = Path(__file__).resolve().parents[1] / "scripts/dist_assets/创建桌面快捷方式.bat"
     text = script.read_text(encoding="utf-8")
     assert 'set "AUTOXPS_SHORTCUT_ROOT=%~dp0"' in text
-    command = next(line for line in text.splitlines() if line.startswith("powershell "))
+    command = call(next, (line for line in text.splitlines() if line.startswith("powershell ")))
     assert "$env:AUTOXPS_SHORTCUT_ROOT" in command
     assert "%~" not in command and "Bypass" not in command
     assert "AUTOXPS_SHORTCUT_EXIT=%ERRORLEVEL%" in text

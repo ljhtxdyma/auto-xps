@@ -50,7 +50,7 @@ def shift_x(counts: np.ndarray, shift: float, step: float) -> np.ndarray:
 
 def broaden(counts: np.ndarray, step: float, fwhm: float) -> np.ndarray:
     """单位面积高斯核展宽，保留输入长度；窗口外的尾部不作回补。"""
-    sigma_samples = fwhm / 2.3548 / step
+    sigma_samples = (fwhm / 2.3548) / step
     if sigma_samples < 0.5:
         return counts.astype(float)
     radius = int(np.ceil(4 * sigma_samples))
@@ -68,7 +68,7 @@ def add_poisson_noise(
     peak = counts.max()
     if peak <= 0:
         raise ValueError("全零谱无法加噪")
-    lam = counts / peak * snr**2  # 峰期望计数 = SNR² → 峰 SNR 恰为目标
+    lam = (counts / peak) * snr**2  # 峰期望计数 = SNR² → 峰 SNR 恰为目标
     return rng.poisson(lam) * (peak / snr**2)
 
 
@@ -76,7 +76,7 @@ def tougaard_background(counts: np.ndarray, step: float, b: float, c: float = 16
     """U2 型 Tougaard 损失背景（B 参数随机量级，用于增强）。"""
     n = len(counts)
     loss_axis = np.arange(n) * step
-    kernel = b * loss_axis / (c + loss_axis**2) ** 2
+    kernel = (b * loss_axis) / (c + loss_axis**2) ** 2
     kernel[0] = 0.0
     convolved = np.convolve(counts, kernel, mode="full")[:n]
     return convolved
@@ -85,14 +85,14 @@ def tougaard_background(counts: np.ndarray, step: float, b: float, c: float = 16
 def add_linear_background(
     counts: np.ndarray, slope: float, offset: float
 ) -> np.ndarray:
-    return counts + offset + slope * np.arange(len(counts))
+    return (counts + offset) + slope * np.arange(len(counts))
 
 
 def window_mask(counts: np.ndarray, rng: np.random.Generator, keep_frac: float) -> np.ndarray:
     """随机保留一段连续窗口，窗口外置零（模拟实测区域与训练窗口的错位）。"""
     n = len(counts)
     width = max(int(n * keep_frac), 2)
-    start = int(rng.integers(0, n - width + 1))
+    start = int(rng.integers(0, (n - width) + 1))
     out = np.zeros_like(counts, dtype=float)
     out[start : start + width] = counts[start : start + width]
     return out

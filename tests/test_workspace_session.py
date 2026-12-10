@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import fields
+from operator import getitem, setitem
 from pathlib import Path
 
 import numpy as np
@@ -14,19 +15,20 @@ from autoxps.core.session import (
     normalize_state, read_session, read_workspace, save_session, save_workspace,
 )
 from autoxps.fit.refine import RefineResult
+from contracts import call, raises
 
 
 @pytest.fixture
 def workspace(tmp_path):
     sources = [str(tmp_path / folder / "same.csv") for folder in ("sample-a", "sample-b")]
     grid = np.array([930.0, 932.0, 934.0, 936.0])
-    regions = [XPSRegion("Cu2p", grid.copy(), np.array([10., 20., 50., 12.]) + i,
+    regions = [call(XPSRegion, "Cu2p", grid.copy(), np.array([10., 20., 50., 12.]) + i,
                          {"source": source, "extra": {"values": [1, "中文", True, None, 1.2]}})
                for i, source in enumerate(sources)]
     result = {
         "phases": ["Cu metal", "CuO"], "fractions": np.array([.6, .4], np.float32),
         "std": np.array([.02, .03]), "grid": grid.copy(), "spectrum": np.array([.2, .4, 1., .24]),
-        "refined": RefineResult(
+        "refined": call(RefineResult,
             phases=["CuO", "Cu metal"], fractions=np.array([.3, .7]),
             shift_eV=-.23, sigma_eV=.4, r_squared=.987, grid=grid.copy(),
             model_curve=np.array([.22, .38, .98, .25]), normalization_peak=47.5,
@@ -37,7 +39,7 @@ def workspace(tmp_path):
     other = {"phases": ["Cu metal", "CuO"], "fractions": np.array([.1, .9]),
              "std": np.array([.04, .05]), "refined": None}
     analyses = {id(regions[0]): result, id(regions[1]): other}
-    state = normalize_state({}, regions)
+    state = call(normalize_state, {}, regions)
     state.update(current_tab="identify", current_region=1, overlay_indices=[1, 0],
                  view_range=[[931., 935.], [5., 60.]],
                  identify_rows=[("sample-a · Cu2p", "Cu", 932.5, "CuO", .25, "通过")])
@@ -49,7 +51,7 @@ def workspace(tmp_path):
 @pytest.fixture
 def snapshot(tmp_path, workspace):
     path = tmp_path / "完整会话.axp.json"
-    save_workspace(path, *workspace)
+    call(save_workspace, path, *workspace)
     return path, json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -73,9 +75,9 @@ def test_complete_roundtrip_keeps_duplicate_names_separate(snapshot, workspace):
     assert payload["version"] == 2
     assert set(payload) == {"format", "version", "regions", "analyses", "sources", "state"}
     assert all(not Path(source).exists() for source in sources)
-    loaded = read_workspace(path)
+    loaded = call(read_workspace, path)
     assert loaded["legacy"] is False
-    assert loaded["sources"] == sources == read_session(path)
+    assert loaded["sources"] == sources == call(read_session, path)
     assert loaded["state"] == json.loads(json.dumps(state))
     assert set(loaded["analyses"]) == {id(region) for region in loaded["regions"]}
     assert not set(loaded["analyses"]) & set(analyses)
@@ -103,8 +105,8 @@ def test_complete_roundtrip_keeps_duplicate_names_separate(snapshot, workspace):
 def test_default_state_and_tab_restoration(tmp_path, workspace, tab):
     regions, _, _, _ = workspace
     path = tmp_path / "defaults.json"
-    save_workspace(path, regions, {}, [], {"current_tab": tab, "current_region": 1})
-    state = read_workspace(path)["state"]
+    call(save_workspace, path, regions, {}, [], {"current_tab": tab, "current_region": 1})
+    state = call(read_workspace, path)["state"]
     assert state["current_tab"] == tab and state["current_region"] == 1
     assert state["calibrations"] == {}  # Missing means auto; no synthetic manual zero.
     assert state["overlay_indices"] == [] and state["view_range"] is None
@@ -117,8 +119,8 @@ def test_optional_refined_fields_preserve_none(tmp_path, workspace):
     refined.phase_curves = None
     refined.normalization_peak = None
     path = tmp_path / "optional.json"
-    save_workspace(path, regions, analyses, sources, state)
-    loaded = read_workspace(path)
+    call(save_workspace, path, regions, analyses, sources, state)
+    loaded = call(read_workspace, path)
     result = loaded["analyses"][id(loaded["regions"][0])]["refined"]
     assert result.phase_curves is None and result.normalization_peak is None
 
@@ -135,33 +137,45 @@ def test_fraction_sum_tolerance_is_one_part_per_million(tmp_path, workspace, ref
         result["fractions"] = fractions
     path = tmp_path / "tolerance.json"
     if valid:
-        save_workspace(path, regions, analyses, sources, state)
-        assert read_workspace(path)["legacy"] is False
+        call(save_workspace, path, regions, analyses, sources, state)
+        assert call(read_workspace, path)["legacy"] is False
     else:
-        with pytest.raises(ValueError, match="之和"):
-            save_workspace(path, regions, analyses, sources, state)
+        raises(ValueError, save_workspace, path, regions, analyses, sources, state, match="之和")
+
+
+@pytest.mark.parametrize("refined", [False, True])
+@pytest.mark.parametrize("fractions", [[1.5, 0.], [1 + 5e-7, 0.]])
+def test_fraction_above_one_is_rejected_in_its_own_right(tmp_path, workspace, refined, fractions):
+    """“相分数不能大于 1”独立于“之和为 1”：明显大于 1 时报的是这一条，不是和不对；
+    只超出容差量级时同样拒绝，不因为之和仍在容差内而放行。"""
+    regions, analyses, sources, state = workspace
+    result = analyses[id(regions[0])]
+    if refined:
+        result["refined"].fractions = np.array(fractions)
+    else:
+        result["fractions"] = np.array(fractions)
+    raises(ValueError, save_workspace, tmp_path / "above-one.json", regions, analyses, sources, state,
+           match="不能大于1")
 
 
 @pytest.mark.parametrize("version", [None, 1])
 def test_legacy_signal_and_old_source_api(tmp_path, version):
     path = tmp_path / "old.json"
-    save_session(path, ["旧源.csv"])
+    call(save_session, path, ["旧源.csv"])
     if version is not None:
         data = json.loads(path.read_text(encoding="utf-8"))
         data["version"] = version
         path.write_text(json.dumps(data), encoding="utf-8")
-    assert read_workspace(path) == {"legacy": True, "sources": ["旧源.csv"]}
-    assert read_session(path) == ["旧源.csv"]
+    assert call(read_workspace, path) == {"legacy": True, "sources": ["旧源.csv"]}
+    assert call(read_session, path) == ["旧源.csv"]
 
 
 @pytest.mark.parametrize("sources", [[{}], [None], [1], "x.csv", None])
 def test_legacy_sources_are_not_coerced(tmp_path, sources):
     path = tmp_path / "bad-source.json"
     path.write_text(json.dumps({"format": "autoxps-session", "sources": sources}), encoding="utf-8")
-    with pytest.raises(ValueError):
-        read_workspace(path)
-    with pytest.raises(ValueError):
-        save_session(path, sources)
+    raises(ValueError, read_workspace, path)
+    raises(ValueError, save_session, path, sources)
 
 
 @pytest.mark.parametrize("version", [True, False, 0, 3, "2", 2.0, None, [], {}])
@@ -169,15 +183,16 @@ def test_unknown_or_invalid_version_fails(snapshot, version):
     path, data = snapshot
     data["version"] = version
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError, match="版本"):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path, match="版本")
 
 
 def replace_at(data, path, value):
+    """把 data 里 path 指向的位置换成 value。位置不存在（被测代码没有保存这一项）是契约失败，
+    不是测试代码里的异常。"""
     current = data
     for part in path[:-1]:
-        current = current[part]
-    current[path[-1]] = value
+        current = call(getitem, current, part)
+    call(setitem, current, path[-1], value)
 
 
 @pytest.mark.parametrize("location,value", [
@@ -230,8 +245,7 @@ def test_corrupt_payload_fails_before_objects_are_returned(snapshot, location, v
     path, data = snapshot
     replace_at(data, location, value)
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path)
 
 
 @pytest.mark.parametrize("location", [
@@ -246,8 +260,7 @@ def test_nonfinite_json_anywhere_is_rejected(snapshot, location, value):
     path, data = snapshot
     replace_at(data, location, value)
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path)
 
 
 @pytest.mark.parametrize("kind", ["duplicate-analysis", "missing-field", "unpaired-cnn", "extra-field"])
@@ -262,21 +275,18 @@ def test_duplicate_missing_and_unknown_fields_fail(snapshot, kind):
     else:
         data["regions"][0]["unexpected"] = "never silently discard"
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path)
 
 
 @pytest.mark.parametrize("content", [b"\xff", b"{", b"[]", b'{"format":"autoxps-session","sources":[],"sources":[]}'])
 def test_unreadable_invalid_or_duplicate_json(tmp_path, content):
     path = tmp_path / "broken.json"
     path.write_bytes(content)
-    with pytest.raises(ValueError, match="会话"):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path, match="会话")
 
 
 def test_missing_file_is_user_facing_value_error(tmp_path):
-    with pytest.raises(ValueError, match="会话"):
-        read_workspace(tmp_path / "missing.json")
+    raises(ValueError, read_workspace, tmp_path / "missing.json", match="会话")
 
 
 def test_atomic_replace_failure_preserves_previous_file(snapshot, workspace, monkeypatch):
@@ -292,8 +302,7 @@ def test_atomic_replace_failure_preserves_previous_file(snapshot, workspace, mon
         raise PermissionError("simulated replacement denied")
 
     monkeypatch.setattr(session.os, "replace", denied)
-    with pytest.raises(ValueError, match="无法保存"):
-        save_workspace(path, *workspace)
+    raises(ValueError, save_workspace, path, *workspace, match="无法保存")
     assert path.read_bytes() == before
     assert list(path.parent.glob(f".{path.name}.*.tmp")) == []
 
@@ -303,8 +312,7 @@ def test_invalid_input_never_touches_existing_file(snapshot, workspace):
     before = path.read_bytes()
     regions, analyses, sources, state = workspace
     analyses[id(regions[0])]["fractions"][0] = float("nan")
-    with pytest.raises(ValueError):
-        save_workspace(path, regions, analyses, sources, state)
+    raises(ValueError, save_workspace, path, regions, analyses, sources, state)
     assert path.read_bytes() == before
 
 
@@ -316,7 +324,7 @@ def test_bad_in_memory_workspace_is_rejected(tmp_path, workspace, kind):
     elif kind == "same-object":
         regions.append(regions[0])
     elif kind == "dangling-result":
-        analyses[-1] = next(iter(analyses.values()))
+        analyses[-1] = call(next, iter(analyses.values()))
     elif kind == "bad-meta":
         regions[0].meta["bad"] = object()
     elif kind == "bad-key":
@@ -328,21 +336,18 @@ def test_bad_in_memory_workspace_is_rejected(tmp_path, workspace, kind):
     else:
         regions[0].meta["huge"] = 10 ** 1000
     path = tmp_path / "invalid.json"
-    with pytest.raises(ValueError):
-        save_workspace(path, regions, analyses, sources, state)
+    raises(ValueError, save_workspace, path, regions, analyses, sources, state)
     assert not path.exists()
 
 
 def test_missing_parent_save_is_user_facing_value_error(tmp_path, workspace):
-    with pytest.raises(ValueError, match="无法保存"):
-        save_workspace(tmp_path / "absent" / "workspace.json", *workspace)
+    raises(ValueError, save_workspace, tmp_path / "absent" / "workspace.json", *workspace, match="无法保存")
 
 
 def test_legacy_unknown_fields_are_rejected(tmp_path):
     path = tmp_path / "not-legacy.json"
     path.write_text(json.dumps({"format": "autoxps-session", "sources": [], "regions": []}), encoding="utf-8")
-    with pytest.raises(ValueError, match="未知字段"):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path, match="未知字段")
 
 
 def test_cyclic_metadata_is_rejected_without_replacing_file(snapshot, workspace):
@@ -350,8 +355,7 @@ def test_cyclic_metadata_is_rejected_without_replacing_file(snapshot, workspace)
     before = path.read_bytes()
     regions = workspace[0]
     regions[0].meta["cycle"] = regions[0].meta
-    with pytest.raises(ValueError, match="循环引用"):
-        save_workspace(path, *workspace)
+    raises(ValueError, save_workspace, path, *workspace, match="循环引用")
     assert path.read_bytes() == before
 
 
@@ -361,8 +365,7 @@ def test_excessive_metadata_depth_is_user_facing_value_error(snapshot):
     data["regions"][0]["meta"] = {"nested": 0}
     document = json.dumps(data).replace('"nested": 0', '"nested": ' + '{"x":' * 600 + '0' + '}' * 600)
     path.write_text(document, encoding="utf-8")
-    with pytest.raises(ValueError, match="会话"):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path, match="会话")
 
 
 def test_temporary_cleanup_error_is_user_facing_value_error(snapshot, workspace, monkeypatch):
@@ -383,8 +386,7 @@ def test_temporary_cleanup_error_is_user_facing_value_error(snapshot, workspace,
 
     monkeypatch.setattr(session.os, "replace", denied)
     monkeypatch.setattr(Path, "unlink", unlink)
-    with pytest.raises(ValueError, match="无法保存"):
-        save_workspace(path, *workspace)
+    raises(ValueError, save_workspace, path, *workspace, match="无法保存")
     assert path.read_bytes() == before
 
 
@@ -399,12 +401,10 @@ def test_reserved_metadata_read_and_write_rejects_invalid_types(snapshot, worksp
     previous = path.read_bytes()
     data["regions"][0]["meta"][key] = value
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError):
-        read_workspace(path)
+    raises(ValueError, read_workspace, path)
     path.write_bytes(previous)
     workspace[0][0].meta[key] = value
-    with pytest.raises(ValueError):
-        save_workspace(path, *workspace)
+    raises(ValueError, save_workspace, path, *workspace)
     assert path.read_bytes() == previous
 
 
@@ -414,6 +414,6 @@ def test_reserved_metadata_keeps_valid_context_and_photon_energy(tmp_path, works
     regions[0].meta.update(source_path=sources[0], import_source=sources[0], sample_id="fixed sample",
                            group=group, position=position, hv=1486.6)
     path = tmp_path / "metadata.json"
-    save_workspace(path, regions, analyses, sources, {})
-    meta = read_workspace(path)["regions"][0].meta
+    call(save_workspace, path, regions, analyses, sources, {})
+    meta = call(read_workspace, path)["regions"][0].meta
     assert meta["group"] == group and meta["position"] == position and meta["hv"] == 1486.6

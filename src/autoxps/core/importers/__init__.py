@@ -10,9 +10,11 @@ from autoxps.core.importers.text import read_two_column
 from autoxps.core.model import XPSRegion
 from autoxps.core.context import bind_source
 from autoxps.core.importers.reporting import ImportFailure, ImportResult, reported_file
+from autoxps.core.provenance import record_digest
 
 _TEXT_EXTS = {".csv", ".txt", ".dat", ".asc"}
 _INPUT_ERRORS = (ValueError, OSError, BadZipFile, ParseError)
+_BOM = b"\xef\xbb\xbf"
 _VAMAS_SIGNATURE = b"VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4"
 
 
@@ -81,6 +83,15 @@ _EXT_LOADERS = {
     ".pro": _load_spe,
     ".dset": _load_dset,
 }
+_LOADER_NAMES = {
+    read_two_column: "两列文本", _load_vamas: "VAMAS", _load_kfitting: "KherveFitting 工程",
+    _load_avantage: "Avantage 工作簿", _load_vgd: "VGD", _load_spe: "PHI SPE", _load_dset: "Kratos DSET",
+}
+
+
+def _loader_name(loader) -> str:
+    """解析器的显示名称；名称表之外的加载器退回它的函数名，取名不影响导入。"""
+    return _LOADER_NAMES.get(loader) or getattr(loader, "__name__", None) or "未知解析器"
 
 
 def sniff_and_import(path: str | Path) -> ImportResult:
@@ -173,13 +184,21 @@ def _import_by_extension(path: Path) -> ImportResult:
         return regions
     if not regions:
         raise ValueError(f"{path.name} 中没有有效光谱")
-    return reported_file(_bind_regions(regions, path), path)
+    for region in regions:  # 记下实际读取这个文件的解析器；变换链记录从这里取名称
+        region.meta["importer"] = _loader_name(loader)
+    result = reported_file(_bind_regions(regions, path), path)
+    for unreadable in record_digest(result):
+        result.add_issue(unreadable, "source_digest_unavailable", "warning",
+                         "无法读取源文件指纹；会话与报告将不含该文件的 SHA-256")
+    return result
 
 
 def _has_vamas_signature(path: Path) -> bool:
     with path.open("rb") as stream:
-        line = stream.readline(256)
-    header = line.removeprefix(b"\xef\xbb\xbf").rstrip(b"\r\n")
+        # 只读足以判定标识行的字节数：最长的合法标识行是 BOM + 标识 + CRLF，不另设缓冲魔数。
+        # 括号只为让两个加号的位置不同：变异引擎按位置定位运算符，不加括号时内层那个不会被变异
+        line = stream.readline(len((_BOM + _VAMAS_SIGNATURE) + b"\r\n"))
+    header = line.removeprefix(_BOM).rstrip(b"\r\n")
     if header.startswith(b"VAMAS") and header != _VAMAS_SIGNATURE:
         raise ValueError("VAMAS 标准标识不匹配，不能作为普通两列谱读取")
     return header == _VAMAS_SIGNATURE

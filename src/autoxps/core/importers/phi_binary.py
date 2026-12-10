@@ -47,7 +47,7 @@ def _trace(data: bytes, index: int) -> PHITrace:
     points, frames, size, offset = words[5], words[6], words[19], words[20]
     if not points or not frames or points * frames > 50_000_000:
         raise ValueError(f"PHI trace {index} 点数或存储帧数异常")
-    if size != points * frames * np.dtype(dtype).itemsize:
+    if size != (points * frames) * np.dtype(dtype).itemsize:
         raise ValueError(f"PHI trace {index} 数据类型、维度与字节数不一致")
     axes = (_text_field(raw[32:36]), _text_field(raw[40:44]))
     return PHITrace(index, words, points, frames, unit, dtype, size, offset, axes)
@@ -77,5 +77,5 @@ def _validate_ranges(traces: list[PHITrace], header_end: int, data_end: int) -> 
 
 
 def frame_counts(data: bytes, trace: PHITrace, frame: int) -> np.ndarray:
-    offset = trace.offset + frame * trace.points * np.dtype(trace.dtype).itemsize
+    offset = trace.offset + (frame * trace.points) * np.dtype(trace.dtype).itemsize
     return np.frombuffer(data, dtype="<" + trace.dtype, count=trace.points, offset=offset).astype(float)

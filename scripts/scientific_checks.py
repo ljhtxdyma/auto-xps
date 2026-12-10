@@ -156,11 +156,33 @@ def fit_metrics(refined, phases, comparison: dict | None = None) -> dict:
                           "shift_eV": float(scalars[1]), "sigma_eV": float(scalars[2]),
                           "fwhm_eV": fwhm, "fraction_basis": basis,
                           "broadening_definition": "Gaussian FWHM; sigma_eV is a legacy field name",
-                          "normalization_peak": float(scalars[3]), "uncertainty": None},
+                          "normalization_peak": float(scalars[3]), "uncertainty": None,
+                          "diagnostics": fit_diagnostic_metrics(getattr(refined, "diagnostics", None), len(grid))},
               "errors": errors}
     if comparison is not None:
         result.update(comparison_metrics(fractions, comparison, errors))
     return result
+
+
+def fit_diagnostic_metrics(diagnostics, grid_size: int) -> dict | None:
+    """拟合诊断是描述性证据；结果对象没有诊断时记 None，不从曲线推算。"""
+    if diagnostics is None:
+        return None
+    require(type(diagnostics.n_points) is int and 2 <= diagnostics.n_points <= grid_size,
+            "Fit diagnostics point count outside the refined grid")
+    rmse = float(finite_vector([diagnostics.residual_rmse], "fit residual RMSE", 1)[0])
+    require(rmse >= 0, "Negative fit residual RMSE")
+    serial = {}
+    for name in ("residual_lag1", "durbin_watson"):
+        value = getattr(diagnostics, name)
+        serial[name] = None if value is None else float(finite_vector([value], name, 1)[0])
+    hits = []
+    for hit in diagnostics.bound_hits:
+        values = finite_vector([hit.value, hit.lower, hit.upper, hit.tolerance], f"bound hit {hit.parameter}", 4)
+        hits.append({"parameter": hit.parameter, "side": hit.side, "value": float(values[0]),
+                     "lower": float(values[1]), "upper": float(values[2]), "tolerance": float(values[3])})
+    return {"n_points": diagnostics.n_points, "residual_rmse": rmse, **serial, "bound_hits": hits,
+            "note": "Descriptive fit diagnostics; not significance tests or refined confidence intervals"}
 
 
 def comparison_metrics(fractions: dict, comparison: dict, errors: list) -> dict:

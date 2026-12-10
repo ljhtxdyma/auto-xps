@@ -54,7 +54,7 @@ def known_gases() -> list[str]:
 
 
 def gauss(x: np.ndarray, position: float, sigma: float, area: float) -> np.ndarray:
-    return area / (sigma * np.sqrt(2 * np.pi)) * np.exp(
+    return (area / (sigma * np.sqrt(2 * np.pi))) * np.exp(
         -0.5 * ((x - position) / sigma) ** 2
     )
 
@@ -65,7 +65,7 @@ def vacuum_excitation(
     """Fermi 阶跃 × exp 衰减（与 inelasticscattering VacuumExcitation 一致）。"""
     fermi = 1.0 / (np.exp((edge - x) / (0.1 * fermi_width)) + 1.0)
     power = np.exp(-(x + edge) * exponent)
-    return fermi * power * intensity
+    return (fermi * power) * intensity
 
 
 def build_loss(gas: str, step: float, e_max: float = 150.0) -> np.ndarray:

@@ -41,7 +41,7 @@ def _install_excepthook() -> None:
         win = _WINDOW_REF() if _WINDOW_REF is not None else None
         if win is not None:
             win._feedback(f"[内部错误] {exc_type.__name__}: {exc}")
-            win._log_line(detail.rstrip().splitlines()[-1])
+            win._log_line(detail.rstrip())  # 完整回溯进处理记录（窗口版看不到 stderr）
         else:
             _DEFAULT_HOOK(exc_type, exc, tb)
 

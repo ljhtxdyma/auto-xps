@@ -4,13 +4,14 @@ from PySide6.QtWidgets import QApplication
 
 from autoxps.gui.main_window import MainWindow
 from autoxps.gui.theme import apply_theme
+from contracts import call
 
 
 @pytest.mark.parametrize("size", [(1100, 760), (1400, 900)])
 def test_long_analysis_notes_can_scroll_to_last_line(size):
     app = QApplication.instance() or QApplication([])
-    apply_theme(app)
-    win = MainWindow()
+    call(apply_theme, app)
+    win = call(MainWindow)
     try:
         win.resize(*size)
         text = "\n".join(f"诊断记录 {index}：请结合当前能量窗口、背景、参考库和采集条件复核。" * 2

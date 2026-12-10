@@ -20,7 +20,7 @@ def app_root() -> Path:
             return Path(meipass)
         return Path(sys.executable).resolve().parent
     package = Path(__file__).resolve().parent
-    if (package / "data").is_dir():
+    if package.joinpath("data").is_dir():
         return package
     return package.parents[1]
 

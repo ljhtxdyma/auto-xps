@@ -125,7 +125,7 @@ def _read_object(raw: bytes, entry: tuple, identifier: int, expected_start: int)
         raise ValueError("DSET 对象偏移不连续或重叠，不属于已验证布局")
     head = Cursor(raw, start, len(raw))
     length, block_id, zero1, zero2 = head.unpack(">4I")
-    end = start + 4 + length
+    end = (start + 4) + length
     if end > len(raw) or length < 20 or length % 4:
         raise ValueError("DSET 对象块长度无效/截断")
     if (block_id, zero1, zero2) != (identifier, 0, 0):

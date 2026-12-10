@@ -11,6 +11,7 @@ import pytest
 from autoxps.core.model import XPSRegion
 from autoxps.fit.refine import RefineResult
 from autoxps.report.xlsx import export_report
+from contracts import call, raises, require
 
 REFS = Path(__file__).parents[1] / "data" / "references"
 
@@ -18,11 +19,11 @@ REFS = Path(__file__).parents[1] / "data" / "references"
 def _region():
     be = np.linspace(770.0, 840.0, 701)
     counts = 100 * np.exp(-((be - 780) ** 2) / 2) + 10
-    return XPSRegion(name="Co2p", be=be, counts=counts)
+    return call(XPSRegion, name="Co2p", be=be, counts=counts)
 
 
 def _refined(grid):
-    return RefineResult(
+    return call(RefineResult,
         phases=["Co metal", "Co3O4", "CoO"],
         fractions=np.array([0.2, 0.5, 0.3]),
         shift_eV=0.5,
@@ -42,7 +43,7 @@ def test_export_report_writes_sheets_and_values(tmp_path):
         "std": np.array([0.02, 0.03, 0.02]),
     }
     out = tmp_path / "report.xlsx"
-    export_report(out, region, cnn, refined)
+    call(export_report, out, region, cnn, refined)
     wb = openpyxl.load_workbook(out)
     assert "Summary" in wb.sheetnames
     assert any(s.startswith("Co2p") for s in wb.sheetnames)
@@ -86,15 +87,14 @@ def test_export_report_writes_sheets_and_values(tmp_path):
 
 def test_export_report_without_analysis(tmp_path):
     out = tmp_path / "raw.xlsx"
-    export_report(out, _region(), None, None)
+    call(export_report, out, _region(), None, None)
     wb = openpyxl.load_workbook(out)
     assert "Summary" in wb.sheetnames  # 仅元数据
     assert any(s.startswith("Co2p") for s in wb.sheetnames)
 
 
 def test_export_report_bad_extension(tmp_path):
-    with pytest.raises(ValueError, match="xlsx"):
-        export_report(tmp_path / "r.csv", _region(), None, None)
+    raises(ValueError, export_report, tmp_path / "r.csv", _region(), None, None, match="xlsx")
 
 
 def test_export_refined_on_coarser_grid(tmp_path):
@@ -106,16 +106,16 @@ def test_export_refined_on_coarser_grid(tmp_path):
     from autoxps.core.importers import sniff_and_import
     from autoxps.report.xlsx import export_report
 
-    region = next(
-        r for r in sniff_and_import(DATA / "CoOx.json") if r.name.startswith("Co2p")
-    )
+    region = call(next,(
+        r for r in call(sniff_and_import, DATA / "CoOx.json") if r.name.startswith("Co2p")
+    ))
     refined = SimpleNamespace(
         phases=["A", "B"], fractions=[0.5, 0.5], shift_eV=0.0, sigma_eV=0.3,
         r_squared=0.99, grid=np.linspace(770, 840, 701),
         model_curve=np.ones(701), phase_curves=[],
     )
     out = tmp_path / "r.xlsx"
-    export_report(out, region, None, refined)
+    call(export_report, out, region, None, refined)
     wb = openpyxl.load_workbook(out)
     ws = wb.worksheets[0]
     assert ws.max_row == region.n_points + 1  # 数据全部写满，另有一行表头
@@ -136,7 +136,9 @@ def test_integrated_report_sheets_and_overview(tmp_path):
     from autoxps.report.xlsx import export_integrated_report
 
     be = np.linspace(775, 815, 50)
-    mk = lambda name: XPSRegion(name=name, be=be, counts=np.exp(-((be - 780) / 2) ** 2) * 100)
+    def mk(name):
+        return call(XPSRegion, name=name, be=be, counts=np.exp(-((be - 780) / 2) ** 2) * 100)
+
     from types import SimpleNamespace
 
     result = {
@@ -149,7 +151,7 @@ def test_integrated_report_sheets_and_overview(tmp_path):
         phases=["Co metal", "CoO"], fractions=[0.41, 0.59],
         shift_eV=0.123, r_squared=0.9876, grid=be, model_curve=np.exp(-((be - 780) / 2) ** 2))
     result_refined = dict(result, refined=refined)
-    out = export_integrated_report(
+    out = call(export_integrated_report,
         tmp_path / "集成.xlsx",
         [(mk("重复名"), result_refined), (mk("重复名"), result), (mk("Co2p"), result)],
         identify_rows=[("C1s", "C", "284.9", "金刚石碳(Carbon)", "0.3", "高可信")],
@@ -182,7 +184,9 @@ def test_integrated_report_sheets_and_overview(tmp_path):
     # 数据页表头 + 首行数值
     dw = wb["Co2p"]
     assert dw.cell(1, 1).value == "Binding Energy (eV)" and dw.cell(1, 2).value == "Counts"
-    assert abs(dw.cell(2, 1).value - 775.0) < 1e-6
+    first_energy = dw.cell(2, 1).value
+    require(first_energy is not None, "数据页第 2 行第 1 列应是第一个结合能")
+    assert abs(first_energy - 775.0) < 1e-6
     # 归属页全行
     idw = wb["元素归属"]
     assert [idw.cell(1, c).value for c in range(1, 7)] == [
@@ -194,5 +198,4 @@ def test_integrated_report_sheets_and_overview(tmp_path):
 def test_integrated_report_requires_results(tmp_path):
     from autoxps.report.xlsx import export_integrated_report
 
-    with pytest.raises(ValueError, match="没有可导出"):
-        export_integrated_report(tmp_path / "空.xlsx", [])
+    raises(ValueError, export_integrated_report, tmp_path / "空.xlsx", [], match="没有可导出")

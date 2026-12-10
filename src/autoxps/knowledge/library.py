@@ -54,13 +54,9 @@ class ReferenceLibrary:
 
     @classmethod
     def load(cls, directory: str | Path) -> "ReferenceLibrary":
-        """加载目录下全部两列参考谱（首行标签为相名）。"""
+        """加载目录下全部两列参考谱（首行标签为相名）；NOTICE 说明文件不论大小写、带不带扩展名都不读取。"""
         directory = Path(directory)
-        files = sorted(
-            f
-            for f in directory.glob("*.txt")
-            if f.name.lower() != "notice" and not f.name.startswith("NOTICE")
-        )
+        files = sorted(f for f in directory.glob("*.txt") if f.stem.upper() != "NOTICE")
         if not files:
             raise ValueError(f"目录 {directory} 中没有参考谱（*.txt）")
         regions: dict[str, XPSRegion] = {}

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from autoxps.core.processing import processing_notes
+
 RAW_REFERENCE_BASIS = "raw_reference"
 PEAK_REFERENCE_BASIS = "peak_normalized_reference"
 
@@ -66,6 +68,7 @@ def analysis_notes(result: dict) -> str:
     else:
         notes.extend(_fit_notes(result, refined))
         notes.append(diagnostics_notes(refined))
+    notes.append(processing_notes(result))
     if any("Cu" in phase for phase in result.get("phases", [])):
         notes.append("Cu⁰ / Cu⁺ 的 2p 谱重叠，判定需结合 Cu LMM 俄歇信息。")
     identifiability = identifiability_note_for_phases(result.get("phases", []))

@@ -10,6 +10,8 @@
 
 文件格式容错（实测变体）：列名各异（俄歇谱峰/动能/参数）、范围值 a~b、
 价态列（U）、交叉峰注释行（@...=(x±y)eV / @a~b eV）。
+一张化学态表并排写几个轨道的结合能栏（或同一轨道的两半）时，每栏各成一组，按栏名里的
+轨道记号归属；标准偏差栏和俄歇栏只写进自己所属的那一组。
 """
 from __future__ import annotations
 
@@ -129,11 +131,13 @@ _ROLE_RULES = (
 
 
 def _column_role(header: str) -> str:
-    """单个列名 → 角色；规则按序先中先得，sigma 列由调用方绑定前一数值列。"""
+    """单个列名 → 角色；规则按序先中先得，sigma 列由调用方绑定前一数值列。
+    记号里的下划线不参与判断（俄歇跃迁的记号带不带下划线写法相同）。"""
+    text = header.replace("_", "")
     for keys, role in _ROLE_RULES:
-        if any(k in header for k in keys):
+        if any(k in text for k in keys):
             return role
-    if "标准偏差" in header or header.strip() in {"±eV", "-"}:
+    if "标准偏差" in text or text.strip() in {"±eV", "-"}:
         return "sigma?"
     return "extra"
 
@@ -153,25 +157,126 @@ def _classify_columns(header: list[str]) -> dict[int, str]:
     return roles
 
 
+@dataclass
+class _ColumnGroup:
+    """态表里的一栏结合能和读它用的列：化学态取同一行里它左边最近的化学态栏。"""
+
+    orbital: str
+    state_col: int
+    be_col: int
+    columns: set[int]  # 本组读的数值栏：结合能栏，以及挂在它上面的俄歇动能、俄歇参数栏
+
+
+@dataclass
+class _TableLayout:
+    """一张态表的读法：各栏的角色、数值栏、标准偏差栏的归属和列组。"""
+
+    roles: dict[int, str]
+    numeric: dict[int, str]
+    sources: dict[int, int]
+    groups: list[_ColumnGroup]
+
+
+def _own_energy_column(head: str, element: ElementKB) -> bool:
+    """栏名只有本元素的轨道记号（可带自旋轨道分量的下标）和单位 eV（如 ``Xx3d_5/2 /eV``）：这一栏是该轨道的结合能。"""
+    return re.fullmatch(rf"{element.symbol}\d[spdf](?:_\d/\d)?\s*/\s*eV", head.strip()) is not None
+
+
+def _numeric_columns(
+    header: list[str], roles: dict[int, str], element: ElementKB
+) -> dict[int, str]:
+    """数值栏 → 结合能、俄歇动能或俄歇参数；只写了轨道记号和单位 eV 的栏也算结合能。"""
+    numeric = {i: role for i, role in roles.items() if role in ("be", "auger", "param")}
+    for i, role in roles.items():
+        if role == "extra" and _own_energy_column(header[i], element):
+            numeric[i] = "be"
+    return numeric
+
+
+def _numeric_sources(header: list[str], numeric: dict[int, str]) -> dict[int, int]:
+    """标准偏差栏 → 它左边最近的数值栏的列号。"""
+    sources: dict[int, int] = {}
+    last: int | None = None
+    for i, name in enumerate(header):
+        if i in numeric:
+            last = i
+        elif _column_role(name) == "sigma?" and last is not None:
+            sources[i] = last
+    return sources
+
+
+def _binding_energy_columns(numeric: dict[int, str]) -> list[int]:
+    """各栏结合能的列号；表头里没有结合能栏时照旧把第 2 栏当作结合能。"""
+    return sorted(col for col, kind in numeric.items() if kind == "be") or [1]
+
+
+def _orbital_named_in(header: list[str], col: int, element: ElementKB) -> str | None:
+    """栏名里本元素的轨道记号；这一栏超出表头或没写轨道时为 None。"""
+    return _own_orbital(header[col], element) if col < len(header) else None
+
+
+def _state_column(roles: dict[int, str], be_col: int) -> int:
+    """读化学态名的列：结合能栏左边最近的化学态栏，左边没有时取表里第一个化学态栏（表头没有化学态栏时是第 1 栏）。"""
+    state_cols = [i for i, role in roles.items() if role == "state"] or [0]
+    left = [col for col in state_cols if col < be_col]
+    return left[-1] if left else state_cols[0]
+
+
+def _column_groups(
+    header: list[str], roles: dict[int, str], numeric: dict[int, str],
+    element: ElementKB, orbital: str,
+) -> list[_ColumnGroup]:
+    """每栏结合能一组，按栏名里的轨道记号归属；第二栏往后的结合能栏没写轨道时不知道属于哪个轨道，不解析。"""
+    groups: list[_ColumnGroup] = []
+    for n, be_col in enumerate(_binding_energy_columns(numeric)):
+        named = _orbital_named_in(header, be_col, element)
+        if n == 0 or named is not None:
+            groups.append(_ColumnGroup(named or orbital, _state_column(roles, be_col), be_col, {be_col}))
+    return groups
+
+
+def _attach_auger_columns(
+    groups: list[_ColumnGroup], header: list[str], numeric: dict[int, str], element: ElementKB
+) -> None:
+    """俄歇动能是化学态自己的性质，与所识别的芯能级无关：每一组都读。俄歇参数按某个芯能级定义，
+    只归它栏名里写明的那个轨道那一组；没写轨道时归第一组。"""
+    for col, kind in numeric.items():
+        if kind == "auger":
+            for group in groups:
+                group.columns.add(col)
+        elif kind == "param":
+            named = _orbital_named_in(header, col, element)
+            next((group for group in groups if group.orbital == named), groups[0]).columns.add(col)
+
+
+def _table_layout(header: list[str], element: ElementKB, orbital: str) -> _TableLayout:
+    roles = _classify_columns(header)
+    numeric = _numeric_columns(header, roles, element)
+    sources = _numeric_sources(header, numeric)
+    groups = _column_groups(header, roles, numeric, element, orbital)
+    _attach_auger_columns(groups, header, numeric, element)
+    return _TableLayout(roles, numeric, sources, groups)
+
+
+def _cell(cells: list[str], index: int) -> str:
+    """按列号读一个单元格；行比表头短时，缺的单元格按空单元格读。"""
+    return cells[index] if index < len(cells) else ""
+
+
 def _parse_state_table(
     rows: list[list[str]], header: list[str], element: ElementKB, orbital: str
 ) -> None:
-    roles = _classify_columns(header)
-    state_col = _col_of(roles, "state", 0)
-    be_col = _col_of(roles, "be", 1)
-    states = element.tables.setdefault(orbital, [])
-    for row in rows:
-        cells = row + [""] * max(0, len(header) - len(row))
-        state_cell = cells[state_col]
-        be_val = _num(cells[be_col])
-        if be_val[0] is None and "@" in state_cell:
-            _attach_cross_row(state_cell, states)
-        elif be_val[0] is not None:
-            states.append(_state_from_row(cells, header, roles, state_cell, be_val))
-
-
-def _col_of(roles: dict[int, str], role: str, default: int) -> int:
-    return next((i for i, r in roles.items() if r == role), default)
+    """每栏结合能各成一张表（同一轨道的合成一张）；一行里，标准偏差与俄歇栏只写进它们所属的那一组。"""
+    layout = _table_layout(header, element, orbital)
+    for group in layout.groups:
+        states = element.tables.setdefault(group.orbital, [])  # 表一经出现就登记，哪怕没有数值行
+        for cells in rows:
+            state_cell = _cell(cells, group.state_col)
+            be_val = _num(_cell(cells, group.be_col))
+            if be_val[0] is None and "@" in state_cell:
+                _attach_cross_row(state_cell, states)
+            elif be_val[0] is not None:
+                states.append(_state_from_row(cells, header, layout, group, state_cell, be_val))
 
 
 def _attach_cross_row(state_cell: str, states: list[ChemicalState]) -> None:
@@ -188,15 +293,21 @@ def _attach_cross_row(state_cell: str, states: list[ChemicalState]) -> None:
 
 
 def _state_from_row(
-    cells: list[str], header: list[str], roles: dict[int, str],
+    cells: list[str], header: list[str], layout: _TableLayout, group: _ColumnGroup,
     state_cell: str, be_val: tuple[float | None, float | None],
 ) -> ChemicalState:
-    """把一行数据组装成 ChemicalState。"""
+    """把一行数据组装成 ChemicalState：结合能取本组那一栏，俄歇栏和标准偏差栏只取挂在本组数值栏上的。"""
     state = ChemicalState(name=state_cell, be=be_val[0], be_sigma=be_val[1])
-    for i, role in roles.items():
-        cell = cells[i] if i < len(cells) else ""
-        head = header[i] if i < len(header) else ""
-        _apply_cell(state, role, cell, head)
+    for i, head in enumerate(header):
+        cell = _cell(cells, i)
+        if i in layout.numeric:
+            if i in group.columns and layout.numeric[i] != "be":
+                _apply_cell(state, layout.numeric[i], cell, head)
+        elif i in layout.sources:
+            if layout.sources[i] in group.columns:
+                _apply_cell(state, "sigma_" + layout.numeric[layout.sources[i]], cell, head)
+        else:
+            _apply_cell(state, layout.roles[i], cell, head)
     return state
 
 
@@ -232,13 +343,19 @@ def _apply_sigma(state: ChemicalState, target: str, value: float | None) -> None
         state.param_sigma = value
 
 
+def _own_orbital(text: str, element: ElementKB) -> str | None:
+    """文本里本元素的第一个轨道记号（如 ``Ge3d``）；没有则为 None。"""
+    found = re.findall(rf"{element.symbol}\d[spdf]", text)
+    return found[0] if found else None
+
+
 def _table_orbital(title: str, element: ElementKB) -> str:
-    for orb in re.findall(r"[A-Z][a-z]?\d[spdf]", title):
-        if re.match(r"[A-Z][a-z]?", orb).group(0) == element.symbol:
-            return orb
-    for orb in element.orbitals:
-        if orb in title:
-            return orb
+    """表归属的轨道，只在第一栏结合能的栏名里没有本元素的轨道记号时用到（栏名里有记号的栏各自按它归属，
+    见 ``_column_groups``）：标题里本元素的第一个轨道记号，没有时退回元素的第一个主峰。
+    这里不看表头：没有结合能栏的表照旧从第 2 栏读结合能，这一栏没有记号，表就按标题归，后面的栏不作数。"""
+    found = _own_orbital(title, element)
+    if found is not None:
+        return found
     return element.orbitals[0] if element.orbitals else "main"
 
 

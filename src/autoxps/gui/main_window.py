@@ -100,6 +100,14 @@ def _suggest_export_name(region) -> str:
     return f"{safe}_报告.xlsx"
 
 
+def _rewritten_sources_note(rewritten, log_line) -> str:
+    """把保存后被改写的源文件逐条写入日志，返回状态栏附注（没有改写时为空串）。"""
+    for source, saved, current in rewritten:
+        log_line(f"[来源变化] {source}：保存时 SHA-256 {saved}，当前 {current}；"
+                 "会话内仍是保存时的数据，需要新数据请重新导入")
+    return f"；{len(rewritten)} 个源文件在保存后被改写（见日志）" if rewritten else ""
+
+
 def _icon(kind: str, color: str = "#1F7AE0") -> QIcon:
     """程序化绘制工具栏图标（无外部资源依赖）。
 
@@ -282,6 +290,7 @@ class MainWindow(QMainWindow):
         self._worker: AnalysisWorker | None = None
         self._cancel_requested = False
         self._close_pending = False
+        self._guide = None  # “帮助 → 使用指南”的窗口；关闭只是隐藏，主窗口只留一个
         self._predictors: dict[str, PhasePredictor] = {}  # 族 → 已加载模型（懒加载缓存）
         self._last_analysis: dict | None = None
         self._analyses: dict[int, dict] = {}  # 区域对象标识 → 结果；_regions 持有对象，允许同名谱
@@ -335,7 +344,7 @@ class MainWindow(QMainWindow):
         self._view_flags["residual"] = False
         self._vbar.addSeparator()
         overlay_a = QAction(_icon("comp"), "叠加对比", self)
-        overlay_a.setToolTip("叠加对比：多区域归一化同图（再点区域页恢复）")
+        overlay_a.setToolTip("叠加对比：多区域归一化同图（再点左侧任一区域恢复）")
         overlay_a.triggered.connect(self._on_overlay_clicked)
         self._vbar.addAction(overlay_a)
         shift_a = QAction(_icon("shift"), "荷电校准", self)
@@ -435,9 +444,13 @@ class MainWindow(QMainWindow):
             self._focus_identify_tab()
         elif section == "log":
             self._tabs.setCurrentIndex(self._tabs.count() - 1)
+            # 键盘焦点跟着进入处理记录：焦点留在按钮上时，Ctrl+A、Ctrl+C 复制不到任何内容
+            self._log.setFocus(Qt.OtherFocusReason)
         elif self._current_region is not None:
             index = next(i for i, region in enumerate(self._regions) if region is self._current_region)
             self._select_region(index)
+        # 按钮是可勾选的：再按一次当前分区的按钮会取消它的高亮，页面并没有变；按实际显示的页对齐
+        self._sync_section(self._tabs.currentIndex())
 
     def _select_region(self, index: int) -> None:
         if 0 <= index < len(self._regions):
@@ -499,6 +512,10 @@ class MainWindow(QMainWindow):
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
         help_menu = menu.addMenu("帮助(&H)")
+        guide_action = QAction("使用指南", self)
+        guide_action.setShortcut(QKeySequence("F1"))
+        guide_action.triggered.connect(self._show_guide)
+        help_menu.addAction(guide_action)
         about_action = QAction("关于 AutoXPS", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -681,24 +698,37 @@ class MainWindow(QMainWindow):
             self, "打开会话", _last_open_dir() or "", "AutoXPS 会话 (*.axp.json)")
         if not path:
             return
+        loaded = self._restore_session(path)
+        if loaded is None:
+            return
+        data, note, rewritten = loaded
+        for line in data.get("import_details", []):
+            self._log_line(line)
+        note += _rewritten_sources_note(rewritten, self._log_line)
+        self._feedback(f"[会话] {note}")
+
+    def _restore_session(self, path: str) -> tuple[dict, str, list] | None:
+        """读取、校验并恢复会话文件；失败时已给出提示并返回 None。"""
+        from autoxps.core.provenance import changed_sources
         from autoxps.core.session import read_workspace
         from autoxps.gui.workspace import load_legacy, restore_workspace
 
         try:
             data = read_workspace(path)
-            note = "已恢复嵌入的光谱、结果和显示状态（无需原始文件）"
+            # 旧版会话重新读文件，不存在"保存后被改写"；完整会话内的数据仍是保存时的内容。
+            rewritten = [] if data["legacy"] else changed_sources(data["regions"])
             if data["legacy"]:
                 data, note = load_legacy(data["sources"])
+            else:
+                note = "已恢复嵌入的光谱、结果和显示状态（无需原始文件）"
             restore_workspace(self, data)
         except (ValueError, OSError) as exc:
             self._feedback(f"[提示] {exc}")
-            return
+            return None
         except Exception as exc:
             self._internal_error("提示", exc)
-            return
-        for line in data.get("import_details", []):
-            self._log_line(line)
-        self._feedback(f"[会话] {note}")
+            return None
+        return data, note, rewritten
 
     def _on_export_png(self) -> None:
         if self._current_region is None:
@@ -754,7 +784,7 @@ class MainWindow(QMainWindow):
         self.canvas.show_overlay(picked, normalize=True)
         self.canvas.hide_summary()
         self._render_current()
-        self._log_line(f"[叠加] {len(picked)} 个区域（归一化，点任一区域页恢复）")
+        self._log_line(f"[叠加] {len(picked)} 个区域（归一化，点左侧任一区域恢复）")
 
     def _pick_regions(self):
         """弹出多选对话框 → 区域列表（取消返回 None）。"""
@@ -1162,9 +1192,9 @@ class MainWindow(QMainWindow):
         if not reports:
             self._feedback("[提示] 未找到可归属的元素区域")
             return
-        shifts = {r.shift_applied for r in reports if r.shift_applied}
-        if shifts:
-            self._log_line(f"[金律] C1s 吸附碳校准位移 {next(iter(shifts)):+.2f} eV 已应用")
+        line = _calibration_log_line(reports)
+        if line:
+            self._log_line(line)
         self._fill_identify_table(reports)
         self._log_identify_reports(reports)
         self._focus_identify_tab()  # 结果就在眼前，不用在几十个区域页里找
@@ -1248,8 +1278,8 @@ class MainWindow(QMainWindow):
         if len(analyses) > 1 or id_rows:
             out = export_integrated_report(path, analyses, id_rows,
                                            energy_shifts={id(r): self._shift_for(r) for r, _ in analyses})
-            summary = (f"整合报告（{len(analyses)} 个已分析区域"
-                       + (" + 元素归属" if id_rows else "") + "）")
+            summary = ((f"整合报告（{len(analyses)} 个已分析区域"
+                       + (" + 元素归属" if id_rows else "")) + "）")
         else:
             region, result = analyses[0]
             out = export_report(
@@ -1333,6 +1363,20 @@ class MainWindow(QMainWindow):
             "方法：xpsdeeplearning (Apache-2.0) · inelasticscattering (MIT)",
         )
 
+    def _show_guide(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from autoxps.gui.guide import GuideWindow
+
+        if self._guide is None:
+            self._guide = GuideWindow(self)
+        if self._guide.load():  # 每次打开都回到指南开头
+            self._guide.show()
+            self._guide.raise_()
+            self._guide.activateWindow()
+        else:
+            QMessageBox.information(self, "使用指南", self._guide.toPlainText())
+
     def _on_export_clicked(self) -> None:
         if not self._has_exportable_results():
             self._feedback("[提示] 先完成一次分析或化学态归属再导出")
@@ -1398,6 +1442,48 @@ def _cnn_view(analysis: dict) -> dict:
         "fractions": analysis["fractions"],
         "std": analysis["std"],
     }
+
+
+_CALIBRATION_NAMES = (  # 位移依据（引擎 ChargeShift.source 的开头）→ 日志里的说法
+    ("C1s 吸附碳", "按 C1s 吸附碳校准"),
+    ("手动荷电校准", "手动荷电校准"),
+    ("沿用同位置剖析循环", "沿用同位置剖析循环的校准"),
+    ("沿用同位置的手动荷电校准", "沿用同位置剖析循环的手动校准"),
+    ("未校准，保留原轴", "未能校准，保留原轴（归属标为证据不足）"),
+    ("未测 C1s", "未测 C1s，未做荷电校准（保留原轴）"),
+)
+
+
+def _calibration_name(source: str) -> str:
+    """位移依据在日志里的说法；认不出的依据返回空串。"""
+    return next((label for start, label in _CALIBRATION_NAMES if source.startswith(start)), "")
+
+
+def _shift_range_text(applied: set[float]) -> str:
+    """一类谱的荷电位移：只有一个值时写这个值，多个值时写范围与个数；都按原轴（位移为 0）时不写。"""
+    values = sorted(value for value in applied if value)
+    if len(values) == 1:
+        return f"，位移 {values[0]:+.2f} eV"
+    if values:
+        return f"，位移 {values[0]:+.2f}~{values[-1]:+.2f} eV（共 {len(values)} 个不同值）"
+    return ""
+
+
+def _calibration_log_line(reports) -> str:
+    """归属日志里的荷电校准说明：每种位移依据各写谱数与位移范围；报告不带位移依据时为空串。"""
+    counts: dict[str, int] = {}
+    shifts: dict[str, set[float]] = {}
+    for rep in reports:
+        name = _calibration_name(str(getattr(rep, "calibration", "")))
+        if name:
+            counts[name] = counts.get(name, 0) + 1
+            shifts.setdefault(name, set()).add(rep.shift_applied)
+    parts = [
+        f"{name} {counts[name]} 条{_shift_range_text(shifts[name])}"
+        for _, name in _CALIBRATION_NAMES
+        if name in counts
+    ]
+    return ("[金律] 荷电校准：" + "；".join(parts)) if parts else ""
 
 
 def _identify_row_values(rep) -> list[str]:

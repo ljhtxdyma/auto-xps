@@ -30,7 +30,7 @@ def scatter_iterative(
         raise ValueError("inelastic_prob 必须在 (0,1)")
     if n_events < 1:
         raise ValueError("n_events 至少为 1")
-    kernel = loss / loss.sum() * inelastic_prob
+    kernel = (loss / loss.sum()) * inelastic_prob
     return _scatter_loop(counts.astype(float), kernel, inelastic_prob, n_events, norm_factor)
 
 

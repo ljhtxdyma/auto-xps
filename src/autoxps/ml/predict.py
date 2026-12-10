@@ -47,10 +47,13 @@ class PhasePredictor:
     def predict(self, region: XPSRegion, n_mc: int = 20) -> dict:
         """返回 {phases, fractions, std, grid, spectrum}。
 
-        重叠守卫：区域能量轴与模型网格零重叠时（resample 越界填 0 会把
-        不相干区域静默变成全零谱）给出指明能量区间的明确报错。
+        重叠守卫：区域能量轴与模型网格的重叠不足一个网格步长时（含只在端点
+        相接：resample 越界填 0 会把不相干区域静默变成全零谱）给出指明能量
+        区间的明确报错。
         """
-        if region.be[0] > self.be_grid[-1] or region.be[-1] < self.be_grid[0]:
+        low = max(region.be[0], self.be_grid[0])
+        high = min(region.be[-1], self.be_grid[-1])
+        if high - low < self.be_grid[1] - self.be_grid[0]:
             raise ValueError(
                 f"区域 {region.be[0]:.0f}~{region.be[-1]:.0f} eV 与模型网格 "
                 f"{self.be_grid[0]:.0f}~{self.be_grid[-1]:.0f} eV 不重叠"

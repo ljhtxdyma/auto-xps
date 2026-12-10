@@ -22,7 +22,8 @@ def read_vamas(path: str | Path) -> list[XPSRegion]:
     try:
         spectra = parser.parse_file(str(path))
     except (ValueError, IndexError, KeyError, TypeError, ArithmeticError) as exc:
-        raise ValueError(f"{path.name} 无法解析为 VAMAS 文件（格式不符）") from exc
+        # 带上解析器给出的原因（例如“只支持 REGULAR 扫描”）：用户由此知道文件差在哪里。
+        raise ValueError(f"{path.name} 无法解析为 VAMAS 文件（{_vamas_reason(exc)}）") from exc
     if not spectra:
         raise ValueError(f"{path.name} 不含有效 VAMAS 数据块")
     regions: list[XPSRegion] = []
@@ -33,8 +34,7 @@ def read_vamas(path: str | Path) -> list[XPSRegion]:
         counts = np.asarray(data["y0"], dtype=float)
         if not np.all(np.isfinite(counts)):
             raise ValueError("VAMAS 强度必须全部为有限数值")
-        if np.any(counts < 0):
-            counts = np.clip(counts, 0.0, None)  # 原始基线噪声可为负，裁到 0
+        counts = np.clip(counts, 0.0, None)  # 原始基线噪声可为负，裁到 0；没有负值时结果不变
         name = str(spec.get("spectrum_type") or path.stem)
         regions.append(
             XPSRegion(
@@ -45,6 +45,21 @@ def read_vamas(path: str | Path) -> list[XPSRegion]:
             )
         )
     return regions
+
+
+def _vamas_reason(exc: BaseException) -> str:
+    """解析器自己给出的原因原样保留；只有 Python 报错时（编码、越界、数值转换）说成能据以处理的原因。"""
+    if isinstance(exc, UnicodeDecodeError):
+        return "不是 UTF-8 文本：可能是二进制文件、以其他编码保存的文本或损坏的导出"
+    if isinstance(exc, IndexError):
+        return "文件提前结束或缺少数据块：声明的内容超出了文件实际长度"
+    if isinstance(exc, KeyError):
+        return f"缺少规范要求的数据块字段：{exc}"
+    if str(exc) == "VAMAS ordinate values are truncated":
+        return "数据块中途结束：声明的数值行数多于文件实际内容"
+    if str(exc).startswith(("invalid literal for", "could not convert string to float")):
+        return "块结构与规范不符：某一行的内容不是规定的数值"
+    return f"格式不符：{exc}"
 
 
 def _source_energy(block) -> float:

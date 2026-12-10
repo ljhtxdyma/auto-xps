@@ -36,6 +36,15 @@ for name in ("kratos_dset_schema.py", "kratos_dset_NOTICE.txt", "kratos_dset_LGP
     if not source.is_file():
         raise FileNotFoundError(f"必需 DSET LGPL 源码/许可缺失: {source}")
     datas.append((str(source), "autoxps/core/importers"))
+# “帮助 → 使用指南”读取的文档：从使用指南出发沿相对链接可达的全部文件；发行包沿用仓库的目录布局。
+DOCS = ("docs/public/user-guide.md", "docs/public/formats.md", "docs/public/validation.md",
+        "docs/public/open-source.md", "docs/architecture.md", "docs/fit-diagnostics.md",
+        "docs/importer-maintenance.md", "DEVELOPMENT.md", "AGENTS.md", "CONTRIBUTING.md",
+        "SECURITY.md", "data/models/NOTICE")
+for relative in DOCS:
+    if not (ROOT / relative).is_file():
+        raise FileNotFoundError(f"必需文档缺失: {relative}")
+datas += [(str(ROOT / relative), str(Path(relative).parent)) for relative in DOCS]
 
 a = Analysis(
     [str(ROOT / "src" / "autoxps" / "__main__.py")],

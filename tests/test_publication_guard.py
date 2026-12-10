@@ -63,9 +63,10 @@ def write_file(repo, path, contents):
 
 
 def audit(repo, *args, input=None):
+    # errors="replace"：严格解码失败时 stdout、stderr 会成了 None，断言报的就是 TypeError（见 test_contracts.py）
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=repo,
-                          input=input, text=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, check=False)
+                          input=input, text=True, encoding="utf-8", errors="replace",
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
 
 
 def test_safe_root_and_revision_from_nested_directory(repo):

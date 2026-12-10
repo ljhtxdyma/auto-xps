@@ -1,9 +1,10 @@
 # 文档入口
 
-新开发者先读[开发维护指南](../DEVELOPMENT.md)，再读[架构与数据合同](architecture.md)。本目录导航仅指向公开仓库内容。
+新开发者先读[开发维护指南](../DEVELOPMENT.md)，再读[架构与数据合同](architecture.md)。只想使用软件的人读[使用指南](public/user-guide.md)。本目录导航仅指向公开仓库内容。
 
 | 目的 | 入口 |
 |---|---|
+| 界面操作、结果含义与常见问题 | [使用指南](public/user-guide.md) |
 | 安装、环境、测试、Git 与发行边界 | [开发指南](../DEVELOPMENT.md) |
 | 分支、提交、PR 与防误上传 | [贡献指南](../CONTRIBUTING.md) |
 | 模块职责、数据流与结果语义 | [架构与数据合同](architecture.md) |
